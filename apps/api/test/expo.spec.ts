@@ -194,7 +194,8 @@ describe('Borrador y CSV oficial Worknet', () => {
     const csv = await (await app.request(`/api/orders/${id}/csv`, { headers: COOKIE }, env)).text();
     expect(csv.charCodeAt(0)).not.toBe(0xfeff);
     expect(csv.split('\r\n')[0].split(';')).toHaveLength(21);
-    expect(csv.split('\r\n')[1]).toBe("TEST002P-1VF;20/11/2026;20/11/2026;;999001EXP;511;45;43;10;285-24-407;77;140;76,4;10;2;2;1;FOB;70;1X40' ARMAR 2 PALLETS;");
+    const hoy = new Date(), pi = `${hoy.getUTCDate()}/${hoy.getUTCMonth() + 1}/${hoy.getUTCFullYear()}`; // Fecha PI = hoy (≥ Fecha PO)
+    expect(csv.split('\r\n')[1]).toBe(`TEST002P-1VF;${pi};20/11/2026;;999001EXP;511;45;43;10;285-24-407;77;140;76,4;10;2;2;1;FOB;70;1X40' ARMAR 2 PALLETS;`);
   });
 });
 

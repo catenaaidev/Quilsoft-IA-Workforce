@@ -1,6 +1,7 @@
 import { Store } from './store';
 import type { Bindings } from './types';
 import { costoEstimado, ErrorPresupuesto, extractedSchema, extraerConIA, extraerWorknetCsv, PROMPT_VERSION, type Consumo, type Extraccion } from './ai';
+import { aplicarCoincidencias } from './coincidencias';
 import { borradorWorknet, textoCsvWorknet } from './worknet-draft';
 
 /**
@@ -94,13 +95,19 @@ export async function processDocument(env: Bindings, orderId: string, documentId
     const lines = extraida.lines.map((l) => ({ sku: l.sku, description: l.description, quantity: l.quantity || 0, unit: l.unit || '', unitPrice: l.unitPrice, currency: l.currency || extraida!.currency || '', technicalStatus: 'unknown' as const }));
     const current = await store.getOrder(orderId);
     if (!current) throw new Error('OC inexistente');
-    if (!current.lines.length && lines.length) await store.addLines(orderId, lines);
+    const nuevasLineas = !current.lines.length && lines.length > 0;
+    if (nuevasLineas) await store.addLines(orderId, lines);
     await store.patch('documents', documentId, { extraction_status: 'review', extracted_text: content ? content.slice(0, 100000) : null, extraction_json: { ...extraida, catalogSuggestions, promptVersion: PROMPT_VERSION, tier: consumo?.nivel } });
     const row = await env.DB.prepare('SELECT notes FROM orders WHERE id = ?').bind(orderId).first<{ notes: string | null }>();
     await store.patch('orders', orderId, {
       order_number: current.order.orderNumber || extraida.orderNumber, client: current.order.client || extraida.client, issued_at: current.order.issuedAt || extraida.issuedAt,
       notes: row?.notes || extraida.observations || null, status: 'review', updated_at: new Date().toISOString(),
     });
+    // Productos → códigos Worknet y precios con el histórico de pedidos (sin IA).
+    if (nuevasLineas) {
+      try { await aplicarCoincidencias(env, orderId); }
+      catch (e) { await store.audit('system', 'order.products_match_failed', 'order', orderId, { reason: String(e).slice(0, 180) }); }
+    }
     // Borrador CSV Worknet automático (no exportable): se recalcula al consultarlo si cambian datos.
     try {
       const b = await borradorWorknet(env, orderId);

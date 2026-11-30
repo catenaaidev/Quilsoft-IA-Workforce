@@ -182,14 +182,32 @@ export function depositFromOrderNumber(orderNumber: string | null | undefined): 
   return null;
 }
 
+/** Regla de Comercial: un pallet completo lleva 140 cajas de 6 botellas o 70 cajas de 12. */
+export const CAJAS_POR_PALLET: Record<number, number> = { 6: 140, 12: 70 };
+export const cajasPorPalletPorFormato = (botellas: number | null | undefined) => (botellas ? CAJAS_POR_PALLET[botellas] ?? null : null);
+/** Opciones de los desplegables del borrador. */
+export const DEPOSITOS = ['77', '15'] as const;
+
 export interface DraftInput {
   orderNumber: string | null;
   receivedAt: string | null; // ISO
-  issuedAt: string | null; // ISO (fecha de la OC)
+  issuedAt: string | null; // ISO: Fecha PO = cuando el cliente manda la OC
+  /** Fecha de hoy (ISO) para la Fecha PI: igual o posterior a la Fecha PO. */
+  today?: string | null;
   requestedLoadAt?: string | null; // ISO, si la OC o una persona la indica
   observations?: string | null;
   client: ClientProfile | null;
-  lines: { sku: string; quantity: number | null; unitPrice: number | null; product: ProductProfile | null }[];
+  /** Lista de precios del maestro "Dashboard Reporte de Ventas ME" (tiene prioridad sobre el historial). */
+  priceListCode?: string | null;
+  lines: {
+    sku: string; quantity: number | null; unitPrice: number | null; product: ProductProfile | null;
+    /** depósito sugerido para el producto */ deposit?: string | null;
+    /** botellas por caja según la descripción Worknet (6, 12…) */ bottlesPerBox?: number | null;
+    /** cajas por pallet indicadas en la OC */ boxesPerPallet?: number | null;
+    /** origen del precio: de la OC o del histórico de pedidos (allocations) */ priceOrigin?: 'oc' | 'historial' | null;
+  }[];
+  /** Correcciones hechas por una persona: clave "fila:columna" (fila desde 0) o "*:columna" para toda la OC. */
+  edits?: Record<string, string>;
 }
 
 export interface WorknetDraft {
@@ -204,30 +222,43 @@ export function buildWorknetDraft(input: DraftInput): WorknetDraft {
   const rows: string[][] = [];
   const origins: Origen[][] = [];
   const missing: WorknetDraft['missing'] = [];
-  const pi = isoToDmy(input.receivedAt) ?? isoToDmy(input.issuedAt);
-  const po = isoToDmy(input.issuedAt);
+  const po = isoToDmy(input.issuedAt) ?? isoToDmy(input.receivedAt);
+  // Fecha PI: igual o posterior a la Fecha PO (regla de Comercial).
+  const hoy = isoToDmy(input.today ?? null) ?? isoToDmy(input.receivedAt);
+  const pi = po && hoy ? (parseDmy(hoy)! >= parseDmy(po)! ? hoy : po) : hoy ?? po;
   // La fecha de carga varía por orden (sale de la fecha de despacho de la OC): no se calcula por regla.
   const req = isoToDmy(input.requestedLoadAt ?? null);
   const reqOrigin: Origen = req ? 'oc' : 'pendiente';
   const c = input.client;
   const depSufijo = depositFromOrderNumber(input.orderNumber);
-  const deposit = depSufijo ?? c?.deposit ?? null;
-  const depOrigin: Origen = depSufijo ? 'regla' : 'historial';
   for (const [i, l] of input.lines.entries()) {
-    const cxp = (c && l.product?.boxesPerPalletByClient?.[c.clientCode]) ?? l.product?.boxesPerPallet ?? null;
-    const pallets = l.quantity !== null && l.quantity > 0 && cxp ? Math.ceil(l.quantity / cxp) : null;
+    // Cajas por pallet: de la OC; si no, del historial del cliente; si no, regla 6 → 140 / 12 → 70.
+    const cxpHist = (c && l.product?.boxesPerPalletByClient?.[c.clientCode]) ?? l.product?.boxesPerPallet ?? null;
+    const cxpRegla = cajasPorPalletPorFormato(l.bottlesPerBox);
+    const cxp = l.boxesPerPallet ?? cxpHist ?? cxpRegla;
+    const cxpOrigin: Origen = l.boxesPerPallet ? 'oc' : cxpHist ? 'historial' : 'regla';
+    const deposit = depSufijo ?? l.deposit ?? c?.deposit ?? null;
+    const depOrigin: Origen = depSufijo ? 'regla' : 'historial';
+    // Pallets de la línea (pueden ser fraccionarios cuando se mezclan cajas de 6 y de 12 en un pallet).
+    const pallets = l.quantity !== null && l.quantity > 0 && cxp ? Math.round((l.quantity / cxp) * 10) / 10 : null;
+    const lista = input.priceListCode || c?.priceListCode || null;
     const celdas: [string | null, Origen][] = [
       [input.orderNumber?.trim() || null, 'oc'], [pi, 'oc'], [po, 'oc'], [req, reqOrigin],
       [c?.clientCode || null, 'historial'], [c?.destination || null, 'historial'], [c?.conditionCode || null, 'historial'],
-      [c?.priceListCode || null, 'historial'], [c?.orderDiscount ?? null, 'historial'], [l.product?.shortName || null, 'historial'],
+      [lista, 'historial'], [c?.orderDiscount ?? null, 'historial'], [l.product?.shortName || null, 'historial'],
       [l.sku?.trim() || null, 'oc'], [deposit, depOrigin], [l.quantity !== null && l.quantity > 0 ? String(l.quantity) : null, 'oc'],
-      [l.unitPrice !== null && l.unitPrice >= 0 ? decimalComma(l.unitPrice) : null, 'oc'], [c?.lineDiscount ?? null, 'historial'],
-      [pallets !== null ? String(pallets) : null, 'regla'], [c?.container || null, 'historial'], [c?.palletType || null, 'historial'],
-      [c?.incoterm || null, 'historial'], [cxp !== null ? String(cxp) : null, 'historial'], [input.observations?.trim() || null, 'oc'],
+      [l.unitPrice !== null && l.unitPrice > 0 ? decimalComma(l.unitPrice) : null, l.priceOrigin === 'historial' ? 'historial' : 'oc'], [c?.lineDiscount ?? null, 'historial'],
+      [pallets !== null ? decimalComma(pallets) : null, 'regla'], [c?.container || null, 'historial'], [c?.palletType || null, 'historial'],
+      [c?.incoterm || null, 'historial'], [cxp !== null ? String(cxp) : null, cxpOrigin], [input.observations?.trim() || null, 'oc'],
       ['', 'oc'],
     ];
+    // Correcciones de una persona (tienen prioridad sobre todo lo calculado).
+    for (let col = 0; col < celdas.length; col++) {
+      const e = input.edits?.[`${i}:${col}`] ?? input.edits?.[`*:${col}`];
+      if (e !== undefined) celdas[col] = [e, 'persona'];
+    }
     rows.push(celdas.map(([v]) => v ?? ''));
-    origins.push(celdas.map(([v, o]) => (v === null ? 'pendiente' : o)));
+    origins.push(celdas.map(([v, o]) => (v === null || (v === '' && o !== 'persona' && o !== 'oc') ? 'pendiente' : o)));
     for (const col of WORKNET_REQUIRED) {
       if (celdas[col][0] === null || celdas[col][0] === '') missing.push({ line: i + 1, column: WORKNET_HEADERS[col] || `Columna ${col + 1}` });
     }
@@ -243,7 +274,9 @@ export function validateWorknetRows(rows: string[][]): string[] {
     if (r.length !== 22) errors.push(`Línea ${n}: tiene ${r.length} columnas (deben ser 22)`);
     for (const col of WORKNET_REQUIRED) if (!String(r[col] ?? '').trim()) errors.push(`Línea ${n}: falta ${WORKNET_HEADERS[col] || 'columna ' + (col + 1)}`);
     for (const col of [COL.fechaPI, COL.fechaPO, COL.fechaReq]) if (r[col] && !parseDmy(r[col])) errors.push(`Línea ${n}: fecha inválida en ${WORKNET_HEADERS[col]}`);
-    for (const col of [COL.cajas, COL.pallets, COL.cajasPallet]) if (r[col] && !/^\d+$/.test(r[col].trim())) errors.push(`Línea ${n}: ${WORKNET_HEADERS[col]} debe ser un entero`);
+    for (const col of [COL.cajas, COL.cajasPallet]) if (r[col] && !/^\d+$/.test(r[col].trim())) errors.push(`Línea ${n}: ${WORKNET_HEADERS[col]} debe ser un entero`);
+    if (r[COL.pallets] && !/^\d+(,\d+)?$/.test(r[COL.pallets].trim())) errors.push(`Línea ${n}: ${WORKNET_HEADERS[COL.pallets]} debe ser un número`);
+    if (r[COL.deposito] && !(DEPOSITOS as readonly string[]).includes(r[COL.deposito].trim())) errors.push(`Línea ${n}: el depósito debe ser 77 o 15`);
     for (const col of [COL.precio, COL.descPct, COL.descPedido]) if (r[col] && !/^\d+(,\d+)?$/.test(r[col].trim())) errors.push(`Línea ${n}: formato decimal inválido en ${WORKNET_HEADERS[col]}`);
   });
   return errors;

@@ -1,0 +1,326 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import {
+  ArrowRight, Bot, CheckCircle2, Circle, ClipboardList, FileCheck2, LayoutDashboard, LayoutGrid, Layers, LoaderCircle, LogOut, Moon, PiggyBank, PlugZap,
+  Search, Sun, TrendingUp, X, XCircle, Download, ExternalLink, Menu, Inbox, Database, ShieldCheck, Mail, FileSpreadsheet, KeyRound,
+} from 'lucide-react';
+import { api, type Actor, type OrderStatus } from './api';
+import { Notice } from './components';
+import { ImportarCorreo, MetricasAgenteOC, FormatoWorknet, CargarHistorialWorknet } from './expo-panels';
+import { CsvDraftPreview } from './csv-draft-preview';
+import { CargarAllocations } from './cargar-allocations';
+
+const CENTRAL_PORTAL = 'https://besa-identidad-central.besa-junin.workers.dev/';
+const usd = (n: number | null | undefined, m = 'US$') => (n === null || n === undefined ? '—' : `${m} ${Math.round(n).toLocaleString('es-AR')}`);
+const hora = (s?: string | null) => (s ? new Date(String(s).includes('T') ? s : String(s).replace(' ', 'T') + 'Z').toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '');
+const fechaHora = (s?: string | null) => (s ? new Date(String(s).includes('T') ? s : String(s).replace(' ', 'T') + 'Z').toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+const hoyTexto = () => new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
+
+// Clases comunes (tema claro y oscuro)
+export const card = 'rounded-2xl border border-slate-200 bg-white dark:border-[#1f2f3a] dark:bg-[#111c25]';
+const muted = 'text-slate-500 dark:text-slate-400';
+const strong = 'text-slate-900 dark:text-slate-50';
+const accentBtn = 'inline-flex items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-700 dark:bg-teal-400 dark:text-[#04201c] dark:hover:bg-teal-300';
+const ghostBtn = 'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#2a3c49] dark:text-slate-200 dark:hover:bg-[#162430]';
+
+type Resumen = {
+  kpis: { recibidas: number; hoy: number; procesadas: number; enRevision: number; bloqueadas: number; csvGenerados: number; fichasAbiertas: number; horasLiberadas: number | null; ahorroUsd: number | null; ahorroConfigurado: boolean };
+  porMercado: { mercado: string; oc: number; valor: number }[];
+  cuelloDeBotella: { ocBloqueadas: number; valorInmovilizado: number; sinPrecio: number };
+  actividad: { cuando: string; texto: string; actor: string; recurso: string; id: string }[];
+};
+const useResumen = () => useQuery({ queryKey: ['expo-resumen'], queryFn: () => api<Resumen>('/expo/resumen'), refetchInterval: 30000, retry: false });
+
+// ───────────────────────── Marco de la aplicación (barra lateral como la demo)
+const nav = [
+  { to: '/', name: 'Resumen', icon: LayoutDashboard },
+  { to: '/ordenes', name: 'Órdenes de compra', icon: ClipboardList, badge: 'bloqueadas' as const },
+  { to: '/fichas', name: 'Fichas técnicas', icon: FileCheck2, badge: 'fichas' as const },
+  { to: '/agentes', name: 'Agentes', icon: Bot },
+  { to: '/automatizaciones', name: 'Automatizaciones', icon: Layers },
+  { to: '/integraciones', name: 'Integraciones', icon: PlugZap },
+  { to: '/apps', name: 'Apps', icon: LayoutGrid },
+  { to: '/ahorro', name: 'Ahorro', icon: PiggyBank },
+  { to: '/impacto', name: 'Impacto financiero', icon: TrendingUp },
+];
+
+export function Shell() {
+  const loc = useLocation(), navigate = useNavigate();
+  const [abierto, setAbierto] = useState(false), [buscar, setBuscar] = useState('');
+  const [oscuro, setOscuro] = useState(() => { try { return localStorage.getItem('expo-tema') !== 'claro'; } catch { return true; } });
+  useEffect(() => { document.documentElement.classList.toggle('dark', oscuro); try { localStorage.setItem('expo-tema', oscuro ? 'oscuro' : 'claro'); } catch { /* sin almacenamiento */ } }, [oscuro]);
+  const who = useQuery({ queryKey: ['me'], queryFn: () => api<{ actor: Actor; environment: string }>('/me'), retry: false, staleTime: 60000 });
+  const r = useResumen();
+  const badge = (b?: 'bloqueadas' | 'fichas') => (b === 'bloqueadas' ? r.data?.kpis.bloqueadas : b === 'fichas' ? r.data?.kpis.fichasAbiertas : 0) || 0;
+  const salir = async () => { try { await api('/sso/logout', { method: 'POST' }); } catch { /* igual se redirige */ } location.href = CENTRAL_PORTAL; };
+  const iniciales = (who.data?.actor.displayName || 'EX').split(/\s+/).map((x) => x[0]).slice(0, 2).join('').toUpperCase();
+  const lateral = <div className="flex h-full flex-col">
+    <div className="flex items-center gap-3 px-5 py-6">
+      <img src="/expo-ai-agent-icon.png" alt="" className="h-10 w-10 rounded-xl" />
+      <div><div className="text-base font-bold text-white">EXPO AI Agent</div><div className="text-[11px] text-slate-400">Catena Zapata · Comercio exterior</div></div>
+    </div>
+    <nav className="flex-1 space-y-1 px-3" aria-label="Navegación principal">
+      {nav.map((n) => <NavLink key={n.to} to={n.to} end={n.to === '/'} onClick={() => setAbierto(false)}
+        className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${isActive ? 'bg-teal-400/10 font-semibold text-white ring-1 ring-teal-400/40' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
+        <n.icon size={17} /><span className="flex-1">{n.name}</span>
+        {n.badge && badge(n.badge) > 0 && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">{badge(n.badge)}</span>}
+      </NavLink>)}
+    </nav>
+    <div className="m-3 space-y-3 rounded-xl border border-white/10 p-3">
+      <div className="flex items-center gap-2 text-sm"><span className="h-2 w-2 rounded-full bg-emerald-400" /><div><div className="font-semibold text-white">Catena Zapata</div><div className="text-[11px] text-slate-400">{who.data?.actor.displayName ?? 'Acceso BESA'} · 1 agente activo</div></div></div>
+      <div className="grid grid-cols-2 gap-2">
+        <button onClick={() => setOscuro(!oscuro)} className="flex items-center justify-center gap-1 rounded-lg border border-white/15 py-1.5 text-xs text-slate-200 hover:bg-white/5">{oscuro ? <Sun size={13} /> : <Moon size={13} />}{oscuro ? 'Claro' : 'Oscuro'}</button>
+        <button onClick={salir} className="flex items-center justify-center gap-1 rounded-lg border border-white/15 py-1.5 text-xs text-slate-200 hover:bg-white/5"><LogOut size={13} />Cerrar sesión</button>
+      </div>
+      <div className="text-center text-[10px] text-slate-500">Acceso con cuenta de la empresa (BESA)</div>
+    </div>
+  </div>;
+  return <div className="min-h-screen bg-slate-100 text-slate-800 dark:bg-[#0b141b] dark:text-slate-200 lg:flex">
+    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 bg-[#0d1820] lg:block">{lateral}</aside>
+    {abierto && <div className="fixed inset-0 z-50 flex lg:hidden"><div className="absolute inset-0 bg-black/60" onClick={() => setAbierto(false)} /><aside className="relative w-64 bg-[#0d1820]"><button className="absolute right-3 top-3 text-white" onClick={() => setAbierto(false)} aria-label="Cerrar menú"><X size={18} /></button>{lateral}</aside></div>}
+    <div className="min-w-0 flex-1">
+      <header className="flex items-center gap-3 px-5 pt-5 md:px-8">
+        <button className="lg:hidden" onClick={() => setAbierto(true)} aria-label="Abrir menú"><Menu /></button>
+        <div className="flex-1" />
+        <form role="search" className="hidden w-80 md:block" onSubmit={(e) => { e.preventDefault(); const t = buscar.trim(); navigate(t ? `/ordenes?q=${encodeURIComponent(t)}` : '/ordenes'); }}>
+          <label className="relative block"><Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input value={buscar} onChange={(e) => setBuscar(e.target.value)} aria-label="Buscar OC, producto o importador" placeholder="Buscar OC, producto o importador…" className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:ring-2 focus:ring-teal-400/40 dark:border-[#24343f] dark:bg-[#111c25] dark:text-slate-100" /></label>
+        </form>
+        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-teal-400/15 text-xs font-bold text-teal-600 dark:text-teal-300" title={who.data?.actor.displayName}>{iniciales}</div>
+      </header>
+      <main className="mx-auto max-w-[1500px] px-5 pb-10 pt-2 md:px-8">
+        {who.isLoading ? <div className={`p-8 ${muted}`}>Cargando…</div> : who.isError ? <div className="mx-auto mt-10 max-w-xl space-y-4">
+          <h1 className={`text-2xl font-bold ${strong}`}>EXPO AI Agent</h1>
+          <Notice kind="error">Necesitás iniciar sesión con el acceso central de Bodegas Esmeralda.</Notice>
+          <a href={CENTRAL_PORTAL} className={accentBtn}>Ir al acceso central BESA</a>
+        </div> : <Outlet key={loc.pathname} />}
+      </main>
+    </div>
+  </div>;
+}
+
+function Titulo({ titulo, sub, accion }: { titulo: string; sub?: string; accion?: React.ReactNode }) {
+  return <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><h1 className={`text-2xl font-bold ${strong}`}>{titulo}</h1>{sub && <p className={`mt-1 text-sm ${muted}`}>{sub}</p>}</div>{accion}</div>;
+}
+
+// ───────────────────────── Resumen
+export function ResumenPage() {
+  const r = useResumen();
+  const fichas = useQuery({ queryKey: ['fichas'], queryFn: () => api<{ kpis: { abiertas: number; fueraSla: number | null; slaDias: number | null } }>('/expo/fichas') });
+  const [importar, setImportar] = useState(false);
+  if (r.isError) return <Notice kind="error">{String(r.error)}</Notice>;
+  if (!r.data) return <div className={muted}>Cargando…</div>;
+  const { kpis: k, porMercado, cuelloDeBotella: cb, actividad } = r.data;
+  const max = Math.max(1, ...porMercado.map((m) => m.oc));
+  const kpi = (t: string, v: React.ReactNode, s: React.ReactNode) => <div className={`${card} p-5`}><p className={`text-sm ${muted}`}>{t}</p><p className={`mt-3 text-3xl font-bold ${strong}`}>{v}</p><p className={`mt-1 text-xs ${muted}`}>{s}</p></div>;
+  return <>
+    <Titulo titulo="Resumen" sub={`Operación de comercio exterior · ${hoyTexto()}`} accion={<button className={accentBtn} onClick={() => setImportar(!importar)}><Inbox size={16} />Importar correo</button>} />
+    {importar && <ImportarCorreo />}
+    <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {kpi('Órdenes recibidas hoy', k.hoy, <><span>{k.procesadas} procesadas</span> · <span className="text-amber-500">{k.bloqueadas} bloqueadas</span></>)}
+      {kpi('Horas liberadas', k.horasLiberadas === null ? '—' : <>{k.horasLiberadas}<span className="text-base"> h</span></>, k.ahorroConfigurado ? 'según supuestos cargados' : <Link className="text-teal-600 dark:text-teal-300" to="/ahorro">Cargar supuestos</Link>)}
+      {kpi('Ahorro estimado', usd(k.ahorroUsd), <Link className="text-teal-600 dark:text-teal-300" to="/impacto">Ver impacto financiero</Link>)}
+      {kpi('Fichas fuera de SLA', <span className="text-amber-500">{fichas.data?.kpis.fueraSla ?? '—'}</span>, `de ${k.fichasAbiertas} abiertas`)}
+    </div>
+    <div className="mb-4 grid gap-4 lg:grid-cols-3">
+      <section className={`${card} p-5 lg:col-span-2`}>
+        <div className="mb-4 flex items-center justify-between"><h2 className={`font-semibold ${strong}`}>Órdenes por mercado</h2><span className="rounded-full bg-teal-400/15 px-2.5 py-1 text-xs font-semibold text-teal-700 dark:text-teal-300">{k.recibidas} OC</span></div>
+        {porMercado.length ? <div className="flex h-56 items-end gap-3">{porMercado.slice(0, 8).map((m) => <div key={m.mercado} className="flex h-full flex-1 flex-col items-center justify-end gap-2" title={`${m.oc} OC · ${usd(m.valor)}`}>
+          <span className={`text-xs ${muted}`}>{m.oc}</span>
+          <div className="w-full rounded-t-md bg-gradient-to-t from-teal-700 to-teal-400" style={{ height: `${Math.max(6, (85 * m.oc) / max)}%` }} />
+          <span className={`line-clamp-2 text-center text-[11px] ${muted}`}>{m.mercado}</span></div>)}</div>
+          : <p className={`text-sm ${muted}`}>Todavía no hay órdenes.</p>}
+      </section>
+      <section className={`${card} flex flex-col p-5`}>
+        <h2 className={`mb-3 font-semibold ${strong}`}>Estado del día</h2>
+        {[['Procesadas', k.procesadas, 'text-emerald-500'], ['Bloqueadas por ficha', k.bloqueadas, 'text-amber-500'], ['En revisión', k.enRevision, ''], ['CSV generados', k.csvGenerados, '']].map(([t, v, c]) =>
+          <div key={String(t)} className="flex justify-between border-b border-slate-100 py-2.5 text-sm dark:border-[#1c2b36]"><span>{t}</span><span className={`font-bold ${c}`}>{v}</span></div>)}
+        <div className="flex-1" />
+        <Link to="/ordenes" className={`${accentBtn} mt-4 w-full`}>Abrir bandeja de OC</Link>
+      </section>
+    </div>
+    <div className="grid gap-4 lg:grid-cols-2">
+      <section className={`${card} p-5`}>
+        <h2 className={`mb-3 font-semibold ${strong}`}>Qué está pasando ahora</h2>
+        {actividad.length ? <ul className="space-y-2.5 text-sm">{actividad.slice(0, 6).map((a, i) => <li key={i} className="flex items-center justify-between gap-3"><span className="flex items-center gap-2"><span className="h-1.5 w-1.5 rounded-full bg-teal-400" />{a.texto}</span><span className={`text-xs ${muted}`}>{hora(a.cuando)}</span></li>)}</ul> : <p className={`text-sm ${muted}`}>Sin actividad todavía.</p>}
+      </section>
+      <section className={`${card} p-5`}>
+        <h2 className={`mb-3 font-semibold ${strong}`}>El cuello de botella</h2>
+        <p className="text-sm leading-relaxed">Una orden se frena entera si falta una sola ficha técnica. Hoy hay <strong className="text-amber-500">{cb.ocBloqueadas} OC bloqueadas</strong> por fichas o datos pendientes: <strong className={strong}>{usd(cb.valorInmovilizado)} inmovilizados</strong>{cb.sinPrecio ? ` (${cb.sinPrecio} sin precio no suman)` : ''}. Resolver la ficha desbloquea la orden.</p>
+        <Link to="/fichas" className={`${ghostBtn} mt-4`}>Ver fichas pendientes <ArrowRight size={14} /></Link>
+      </section>
+    </div>
+  </>;
+}
+
+// ───────────────────────── Órdenes de compra (bandeja + panel lateral)
+type Orden = { id: string; orderNumber: string | null; client: string | null; status: OrderStatus; receivedAt?: string };
+type Dato = { id: string; formato: string; valor: number | null; moneda: string | null; mercado: string; lineas: number };
+const etiquetaEstado: Record<string, [string, string]> = {
+  received: ['Recibida', 'bg-slate-500/15 text-slate-500'], processing: ['Procesando', 'bg-sky-500/15 text-sky-500'], review: ['Procesada', 'bg-emerald-500/15 text-emerald-500'],
+  blocked: ['Bloqueada', 'bg-amber-500/15 text-amber-500'], approved: ['Aprobada', 'bg-teal-500/15 text-teal-500'], csv_generated: ['CSV generado', 'bg-violet-500/15 text-violet-400'],
+  completed: ['Cargada', 'bg-emerald-600/20 text-emerald-400'], error: ['Error', 'bg-rose-500/15 text-rose-500'],
+};
+const Estado = ({ s }: { s: string }) => { const [t, c] = etiquetaEstado[s] ?? [s, '']; return <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${c}`}>{t}</span>; };
+
+export function OrdenesPage() {
+  const [params] = useSearchParams();
+  const ordenes = useQuery({ queryKey: ['orders'], queryFn: () => api<Orden[]>('/orders'), refetchInterval: 20000 });
+  const datos = useQuery({ queryKey: ['expo-ordenes-datos'], queryFn: () => api<Dato[]>('/expo/ordenes-datos'), refetchInterval: 20000 });
+  const r = useResumen();
+  const [tab, setTab] = useState<'todas' | 'procesadas' | 'bloqueadas'>(params.get('estado') === 'blocked' ? 'bloqueadas' : 'todas');
+  const [q, setQ] = useState(params.get('q') ?? ''), [abierta, setAbierta] = useState<string | null>(null), [importar, setImportar] = useState(false);
+  const mapa = useMemo(() => new Map((datos.data ?? []).map((d) => [d.id, d])), [datos.data]);
+  const todas = ordenes.data ?? [];
+  const filtradas = todas.filter((o) => (tab === 'todas' || (tab === 'bloqueadas' ? o.status === 'blocked' : ['review', 'approved', 'csv_generated', 'completed'].includes(o.status)))
+    && (!q || [o.orderNumber, o.client, mapa.get(o.id)?.mercado].some((x) => x?.toLowerCase().includes(q.toLowerCase()))));
+  const nBloq = todas.filter((o) => o.status === 'blocked').length, nProc = todas.filter((o) => ['review', 'approved', 'csv_generated', 'completed'].includes(o.status)).length;
+  return <>
+    <Titulo titulo="Órdenes de compra" sub={`${todas.length} recibidas · ${nProc} procesadas · ${nBloq} bloqueadas · llegan a exportorders@catenazapata.com`}
+      accion={<button className={accentBtn} onClick={() => setImportar(!importar)}><Inbox size={16} />Importar correo</button>} />
+    {importar && <ImportarCorreo />}
+    <div className="mb-4 flex flex-wrap items-center gap-2">
+      {([['todas', `Todas (${todas.length})`], ['procesadas', `Procesadas (${nProc})`], ['bloqueadas', `Bloqueadas (${nBloq})`]] as const).map(([k, t]) =>
+        <button key={k} onClick={() => setTab(k)} className={`rounded-lg px-3.5 py-2 text-sm font-semibold ${tab === k ? 'bg-teal-500 text-white dark:bg-teal-400 dark:text-[#04201c]' : 'text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-[#162430]'}`}>{t}</button>)}
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrar…" className="ml-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-[#24343f] dark:bg-[#111c25]" />
+      <div className="flex-1" />
+      {r.data && r.data.cuelloDeBotella.ocBloqueadas > 0 && <span className="rounded-full bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-500">{r.data.cuelloDeBotella.ocBloqueadas} bloqueadas · {usd(r.data.cuelloDeBotella.valorInmovilizado)} inmovilizados</span>}
+    </div>
+    <div className={`${card} overflow-x-auto`}>
+      <table className="w-full text-sm">
+        <thead><tr className={`text-left text-[11px] uppercase tracking-wider ${muted}`}>{['Orden', 'Importador', 'Mercado', 'Formato', 'Líneas', 'Valor', 'Estado', 'Hora'].map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead>
+        <tbody>{filtradas.map((o) => { const d = mapa.get(o.id); return <tr key={o.id} onClick={() => setAbierta(o.id)} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50 dark:border-[#1c2b36] dark:hover:bg-[#142230]">
+          <td className={`px-4 py-3 font-mono font-semibold ${strong}`}>{o.orderNumber || 'Sin número'}</td><td className="px-4 py-3">{o.client || <span className={muted}>Sin identificar</span>}</td>
+          <td className="px-4 py-3">{d?.mercado ?? '—'}</td><td className="px-4 py-3">{d?.formato ?? '—'}</td><td className="px-4 py-3">{d?.lineas ?? '—'}</td>
+          <td className="px-4 py-3">{d?.valor === null || !d ? <span className={muted}>—</span> : usd(d.valor, d.moneda ?? 'US$')}</td><td className="px-4 py-3"><Estado s={o.status} /></td><td className={`px-4 py-3 ${muted}`}>{fechaHora(o.receivedAt)}</td></tr>; })}</tbody>
+      </table>
+      {!filtradas.length && <p className={`p-10 text-center text-sm ${muted}`}>{ordenes.isLoading ? 'Cargando…' : 'No hay órdenes con este filtro. Importá un correo para empezar.'}</p>}
+    </div>
+    {abierta && <PanelOrden id={abierta} onClose={() => setAbierta(null)} />}
+  </>;
+}
+
+type Vista = {
+  orden: { id: string; order_number: string | null; client: string | null; received_at: string; status: string; mercado: string; formato: string; valor: number | null; moneda: string | null };
+  correo: { de: string | null; asunto: string | null; fecha: string | null; adjuntos: string[]; texto: string } | null;
+  total: number;
+  lineas: { id: string; productoOc: string; codigoOc: string | null; codigo: string; sugerido: string | null; confianza: number | null; motivo: string | null; candidatos: { codigo: string; producto: string }[]; productoWorknet: string | null; cosecha: string | null; cajas: number; precio: number | null; moneda: string | null; origenPrecio: string | null; estado: string }[];
+};
+type Paso = { paso: string; estado: 'hecho' | 'en_curso' | 'pendiente' | 'error'; detalle: string };
+const estadoLinea: Record<string, [string, string]> = {
+  lista: ['Lista', 'bg-emerald-500/15 text-emerald-500'], falta_ficha: ['Falta ficha', 'bg-amber-500/15 text-amber-500'], ficha_rechazada: ['Ficha rechazada', 'bg-rose-500/15 text-rose-500'],
+  a_confirmar: ['A confirmar', 'bg-sky-500/15 text-sky-500'], sin_codigo: ['Sin código', 'bg-rose-500/15 text-rose-500'], ficha_sin_confirmar: ['Ficha sin confirmar', 'bg-slate-500/15 text-slate-400'],
+};
+
+function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
+  const v = useQuery({ queryKey: ['vista', id], queryFn: () => api<Vista>(`/expo/ordenes/${id}/vista`), refetchInterval: 15000 });
+  const p = useQuery({ queryKey: ['pasos', id], queryFn: () => api<{ pasos: Paso[] }>(`/expo/ordenes/${id}/pasos`), refetchInterval: 15000 });
+  useEffect(() => { const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [onClose]);
+  const icono = (e: Paso['estado']) => e === 'hecho' ? <CheckCircle2 size={16} className="text-emerald-500" /> : e === 'error' ? <XCircle size={16} className="text-rose-500" /> : e === 'en_curso' ? <LoaderCircle size={16} className="text-amber-500" /> : <Circle size={16} className="text-slate-400" />;
+  const d = v.data;
+  return <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true">
+    <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+    <div className="relative h-full w-full max-w-3xl overflow-y-auto bg-white p-6 shadow-2xl dark:bg-[#0f1a22]">
+      <button onClick={onClose} className="absolute right-4 top-4 text-slate-400 hover:text-slate-200" aria-label="Cerrar"><X /></button>
+      {!d ? <div className={muted}>Cargando…</div> : <div className="space-y-5">
+        <div><h2 className={`pr-8 text-xl font-bold ${strong}`}>{d.orden.order_number || 'OC sin número'} · {d.orden.client || 'Cliente sin identificar'}</h2>
+          <p className={`text-sm ${muted}`}>{d.orden.mercado} · recibida {fechaHora(d.orden.received_at)} · {d.orden.formato}</p></div>
+        {d.correo && <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm dark:border-[#1f2f3a] dark:bg-[#0b141b]">
+          <div><span className={muted}>De:</span> {d.correo.de ?? '—'}</div><div><span className={muted}>Asunto:</span> {d.correo.asunto ?? '—'}</div>
+          {d.correo.adjuntos.length > 0 && <div><span className={muted}>Adjunto:</span> {d.correo.adjuntos.join(', ')}</div>}
+          {d.correo.texto && <p className="mt-3 max-h-40 overflow-y-auto whitespace-pre-line border-t border-slate-200 pt-3 dark:border-[#1f2f3a]">{d.correo.texto}</p>}</div>}
+        <ul className="space-y-1.5 text-sm">{(p.data?.pasos ?? []).map((x, i) => <li key={i} className="flex items-start gap-2">{icono(x.estado)}<span><span className={x.estado === 'en_curso' ? 'font-semibold text-amber-500' : ''}>{x.paso}</span> <span className={muted}>· {x.detalle}</span></span></li>)}</ul>
+        <div>
+          <h3 className={`mb-2 font-semibold ${strong}`}>Extracción</h3>
+          <div className="overflow-x-auto"><table className="w-full text-sm">
+            <thead><tr className={`text-left text-[11px] uppercase tracking-wider ${muted}`}>{['Producto en la OC', 'Código Worknet', 'Conf.', 'Cosecha', 'Cajas', 'Precio', 'Estado'].map((h) => <th key={h} className="px-2 py-2 font-semibold">{h}</th>)}</tr></thead>
+            <tbody>{d.lineas.map((l) => { const [t, c] = estadoLinea[l.estado] ?? [l.estado, '']; const conf = l.confianza === null ? null : Math.round(l.confianza * 100); return <tr key={l.id} className="border-t border-slate-100 align-top dark:border-[#1c2b36]">
+              <td className="px-2 py-2.5"><div className={`font-semibold ${strong}`}>{l.productoOc}</div>{l.codigoOc && l.codigoOc !== l.codigo && <div className={`text-xs ${muted}`}>código del cliente: {l.codigoOc}</div>}</td>
+              <td className="px-2 py-2.5 font-mono text-xs">{/^\d{2,5}-\d{2}-\d{3}$/.test(l.codigo) ? l.codigo : l.sugerido ? <span title={l.motivo ?? ''}>{l.sugerido}?</span> : '—'}{l.productoWorknet && <div className={`font-sans ${muted}`}>{l.productoWorknet}</div>}
+                {l.estado === 'a_confirmar' && l.candidatos.length > 1 && <div className={`font-sans text-[11px] ${muted}`}>o {l.candidatos.slice(1, 3).map((x) => x.codigo).join(', ')}</div>}</td>
+              <td className="px-2 py-2.5">{conf === null ? <span className={muted}>—</span> : <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${conf >= 80 ? 'bg-emerald-500/15 text-emerald-500' : conf >= 50 ? 'bg-amber-500/15 text-amber-500' : 'bg-rose-500/15 text-rose-500'}`}>{conf}%</span>}</td>
+              <td className="px-2 py-2.5">{l.cosecha ?? '—'}</td><td className="px-2 py-2.5">{l.cajas}</td>
+              <td className="px-2 py-2.5 whitespace-nowrap">{l.precio === null ? <span className={muted}>—</span> : `${l.moneda ?? ''} ${l.precio}`}{l.origenPrecio === 'historial' && <div className={`text-[11px] ${muted}`}>del histórico</div>}</td>
+              <td className="px-2 py-2.5"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${c}`}>{t}</span></td></tr>; })}</tbody>
+          </table></div>
+          {!d.lineas.length && <p className={`text-sm ${muted}`}>Todavía no se extrajeron líneas (el documento se está leyendo).</p>}
+          <div className="mt-3 flex justify-between border-t border-slate-200 pt-3 text-sm font-semibold dark:border-[#1f2f3a]"><span>Total</span><span>{usd(d.total, d.orden.moneda ?? 'US$')}</span></div>
+        </div>
+        {d.lineas.length > 0 && <CsvDraftPreview orderId={id} editable={!['approved', 'csv_generated', 'completed'].includes(d.orden.status)} />}
+        <div className="flex flex-wrap gap-2">
+          <Link to={`/ordenes/${id}`} className={accentBtn}><ExternalLink size={15} />Revisar, corregir y aprobar</Link>
+          {d.lineas.length > 0 && <a href={`/api/orders/${id}/csv-draft`} className={ghostBtn}><Download size={15} />Borrador CSV Worknet</a>}
+        </div>
+        <p className={`text-xs ${muted}`}>Ninguna OC llega a Worknet sin que una persona la apruebe y cargue el CSV. El agente solo lee: no envía correos, no modifica Loyal ni escribe en el ERP.</p>
+      </div>}
+    </div>
+  </div>;
+}
+
+// ───────────────────────── Agentes
+export function AgentesPage({ extra }: { extra: React.ReactNode }) {
+  const m = useQuery({ queryKey: ['agente-metricas'], queryFn: () => api<any>('/agents/purchase-orders/metricas'), retry: false });
+  const actividad = useResumen().data?.actividad ?? [];
+  const habilidades = ['Leer el buzón exportorders y los adjuntos', 'Extraer datos de PDF, Excel, Word e imágenes', 'Traducir productos a códigos Worknet con el histórico', 'Consultar fichas en Loyal (solo lectura)', 'Preparar el borrador CSV para Worknet'];
+  return <>
+    <Titulo titulo="Agentes" sub="Empleados digitales de comercio exterior" />
+    <div className="mb-5 grid gap-4 lg:grid-cols-3">
+      <section className={`${card} p-5 lg:col-span-2`}>
+        <div className="flex items-start justify-between"><div className="flex items-center gap-3"><img src="/expo-ai-agent-icon.png" alt="" className="h-11 w-11 rounded-xl" /><div><h2 className={`font-bold ${strong}`}>Recepción de OC</h2><p className={`text-sm ${muted}`}>Back office COMEX</p></div></div>
+          <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-500">Activo</span></div>
+        <div className="my-4 grid grid-cols-3 gap-3 text-sm">
+          <div><div className={muted}>OC procesadas</div><div className={`text-xl font-bold ${strong}`}>{m.data?.ocProcesadas ?? '—'}</div></div>
+          <div><div className={muted}>Sin modelo avanzado</div><div className={`text-xl font-bold ${strong}`}>{m.data?.porcentajeSinIAAvanzada ?? '—'}{m.data?.porcentajeSinIAAvanzada != null ? '%' : ''}</div></div>
+          <div><div className={muted}>Última corrida</div><div className={`text-sm font-semibold ${strong}`}>{fechaHora(m.data?.ultimaEjecucion)}</div></div>
+        </div>
+        <ul className="space-y-1.5 text-sm">{habilidades.map((h) => <li key={h} className="flex items-center gap-2"><CheckCircle2 size={14} className="text-teal-500" />{h}</li>)}</ul>
+      </section>
+      <section className={`${card} p-5`}><h2 className={`mb-3 font-semibold ${strong}`}>Actividad reciente</h2>
+        <ul className="space-y-2 text-sm">{actividad.slice(0, 6).map((a, i) => <li key={i} className="flex justify-between gap-2"><span>{a.texto}</span><span className={`text-xs ${muted}`}>{hora(a.cuando)}</span></li>)}</ul></section>
+    </div>
+    {extra}
+  </>;
+}
+
+// ───────────────────────── Integraciones
+export function IntegracionesPage({ extra }: { extra: React.ReactNode }) {
+  const i = useQuery({ queryKey: ['integrations'], queryFn: () => api<Record<string, any>>('/integrations') });
+  const h = useQuery({ queryKey: ['historial-estado'], queryFn: () => api<{ productos: number; clientes: number; hasta: string | null; fuente: string | null }>('/expo/historial-estado') });
+  const f = useQuery({ queryKey: ['formato-worknet'], queryFn: () => api<{ validadoEnWorknet: boolean; historial: { fuentes: number; filas: number } }>('/expo/formato-worknet') });
+  const est = (s?: string) => s === 'connected' ? ['Conectado', 'bg-emerald-500/15 text-emerald-500'] : s?.includes('configured') ? ['Configurado', 'bg-sky-500/15 text-sky-500'] : s === 'error' ? ['Error', 'bg-rose-500/15 text-rose-500'] : ['Pendiente de IT', 'bg-amber-500/15 text-amber-500'];
+  const items = [
+    { icon: Mail, t: 'Microsoft 365 · exportorders@catenazapata.com', d: 'Buzón único de OC. Solo lectura: no envía, no responde ni borra correos. Mientras IT no lo habilite: Importar correo.', e: est(i.data?.graph) },
+    { icon: ShieldCheck, t: 'Loyal · fichas técnicas', d: 'Consulta por código si la ficha está aprobada y en qué paso. Solo lectura.', e: est(i.data?.loyal === 'pending_official_api' ? 'pending' : i.data?.loyal) },
+    { icon: FileSpreadsheet, t: 'Worknet · CSV de pedidos', d: `Formato de 21 columnas. ${f.data?.validadoEnWorknet ? 'Validado con una importación real.' : 'Falta registrar una prueba de importación.'} La carga la hace una persona.`, e: f.data?.validadoEnWorknet ? ['Validado', 'bg-emerald-500/15 text-emerald-500'] : ['Carga manual', 'bg-sky-500/15 text-sky-500'] },
+    { icon: Database, t: 'Histórico de pedidos (allocations)', d: h.data?.productos ? `${h.data.productos.toLocaleString('es-AR')} productos y ${h.data.clientes} clientes, hasta ${h.data.hasta ?? '—'}. Traduce productos y completa precios sin IA.` : 'Sin cargar.', e: h.data?.productos ? ['Cargado', 'bg-emerald-500/15 text-emerald-500'] : ['Pendiente', 'bg-amber-500/15 text-amber-500'] },
+    { icon: FileSpreadsheet, t: 'CSV Worknet hechos a mano', d: `${f.data?.historial.fuentes ?? 0} archivos, ${f.data?.historial.filas ?? 0} filas: datos fijos de cada cliente (destino, condición, lista, incoterm).`, e: (f.data?.historial.fuentes ?? 0) > 0 ? ['Cargado', 'bg-emerald-500/15 text-emerald-500'] : ['Pendiente', 'bg-amber-500/15 text-amber-500'] },
+    { icon: KeyRound, t: 'Acceso BESA (cuenta de la empresa)', d: 'Solo usuarios habilitados por IT. Los permisos se dan y se quitan desde el acceso central.', e: ['Conectado', 'bg-emerald-500/15 text-emerald-500'] },
+  ];
+  return <>
+    <Titulo titulo="Integraciones" sub="Conexiones del agente y su estado real" />
+    <div className="mb-6 grid gap-4 md:grid-cols-2">{items.map((x) => <div key={x.t} className={`${card} flex gap-4 p-5`}>
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-400/15 text-teal-600 dark:text-teal-300"><x.icon size={19} /></div>
+      <div className="flex-1"><div className="flex items-start justify-between gap-2"><h2 className={`font-semibold ${strong}`}>{x.t}</h2><span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${x.e[1]}`}>{x.e[0]}</span></div><p className={`mt-1 text-sm ${muted}`}>{x.d}</p></div></div>)}</div>
+    {extra}
+  </>;
+}
+
+// ───────────────────────── Apps (accesos + administración)
+export function AppsPage() {
+  const apps = [
+    { to: '/ordenes', t: 'Bandeja de OC', d: 'Órdenes recibidas, estado y borrador Worknet', i: Inbox },
+    { to: '/fichas', t: 'Tablero de fichas', d: 'Fichas que frenan órdenes, por etapa', i: FileCheck2 },
+    { to: '/ahorro', t: 'Reporte de ahorro', d: 'Horas liberadas y supuestos', i: PiggyBank },
+  ];
+  const admin = [['/documentos', 'Documentos'], ['/fuentes-comerciales', 'Fuentes comerciales'], ['/maestro-productos', 'Maestro de productos'], ['/listas-precios', 'Listas de precios'], ['/ejecuciones', 'Ejecuciones'], ['/auditoria', 'Auditoría'], ['/configuracion', 'Configuración']];
+  return <>
+    <Titulo titulo="Apps" sub="Accesos rápidos" />
+    <div className="mb-8 grid gap-4 md:grid-cols-3">{apps.map((a) => <Link key={a.to} to={a.to} className={`${card} block p-6 hover:ring-1 hover:ring-teal-400/50`}><a.i className="text-teal-500" /><h2 className={`mt-3 font-semibold ${strong}`}>{a.t}</h2><p className={`mt-1 text-sm ${muted}`}>{a.d}</p></Link>)}</div>
+    <h2 className={`mb-3 text-sm font-semibold uppercase tracking-wider ${muted}`}>Administración</h2>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{admin.map(([to, t]) => <Link key={to} to={to} className={`${card} flex items-center justify-between px-4 py-3 text-sm hover:ring-1 hover:ring-teal-400/50`}><span>{t}</span><ArrowRight size={14} className={muted} /></Link>)}</div>
+  </>;
+}
+
+export function AgentesExtra() { return <MetricasAgenteOC />; }
+export function IntegracionesExtra() { return <><CargarAllocations /><FormatoWorknet /><CargarHistorialWorknet /></>; }

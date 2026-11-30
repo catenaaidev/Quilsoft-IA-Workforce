@@ -116,3 +116,33 @@ test('reglas auxiliares: depósito por sufijo, fechas y tipo de archivo por cont
   assert.equal(sniffMime(xls, 'pedido.xls'), 'application/vnd.ms-excel');
   assert.equal(sniffMime(new Uint8Array([0x4d, 0x5a, 0]).buffer, 'factura.pdf'), null);
 });
+
+test('reglas de Comercial: pallets 6→140 y 12→70 (fraccionarios), Fecha PI ≥ PO, lista del Dashboard y correcciones manuales', async () => {
+  const { cajasPorPalletPorFormato } = await import('../dist/index.js');
+  assert.equal(cajasPorPalletPorFormato(6), 140);
+  assert.equal(cajasPorPalletPorFormato(12), 70);
+  assert.equal(cajasPorPalletPorFormato(3), null);
+  const d = buildWorknetDraft({
+    orderNumber: '10981642', receivedAt: null, issuedAt: '2026-01-07', today: '2026-01-05', client: null, priceListCode: '351',
+    lines: [
+      { sku: '2179-23-663', quantity: 70, unitPrice: 59.52, product: null, bottlesPerBox: 12, priceOrigin: 'historial' },
+      { sku: '2175-22-663', quantity: 98, unitPrice: 99.52, product: null, bottlesPerBox: 6 },
+      { sku: '9999-24-663', quantity: 10, unitPrice: null, product: null, boxesPerPallet: 50 },
+    ],
+    edits: { '0:11': '77', '*:18': 'FCA', '1:14': '4,76', '*:20': 'CONSOLIDADO ARMAR 2 PALLETS' },
+  });
+  // Fecha PI no puede ser anterior a la Fecha PO.
+  assert.equal(d.rows[0][1], '7/1/2026');
+  assert.equal(d.rows[0][2], '7/1/2026');
+  assert.equal(d.rows[0][7], '351'); // lista del Dashboard
+  assert.deepEqual([d.rows[0][15], d.rows[0][19]], ['1', '70']); // 70 cajas de 12 = 1 pallet
+  assert.deepEqual([d.rows[1][15], d.rows[1][19]], ['0,7', '140']); // 98 cajas de 6 = 0,7 pallet
+  assert.deepEqual([d.rows[2][15], d.rows[2][19], d.origins[2][19]], ['0,2', '50', 'oc']); // cajas x pallet de la OC
+  assert.equal(d.origins[0][13], 'historial'); // precio de allocations
+  assert.deepEqual([d.rows[0][11], d.origins[0][11]], ['77', 'persona']);
+  assert.deepEqual([d.rows[2][18], d.origins[2][18]], ['FCA', 'persona']); // "*" aplica a todas las líneas
+  assert.deepEqual([d.rows[1][14], d.rows[0][14]], ['4,76', '']); // el descuento puede ser solo de algunos productos
+  assert.equal(d.rows[1][20], 'CONSOLIDADO ARMAR 2 PALLETS');
+  const err = validateWorknetRows([['10981642', '7/1/2026', '7/1/2026', '', '980663EXP', '4', '45', '351', '0', '', '2179-23-663', '20', '70', '59,52', '0', '1', '4', '1', 'FCA', '70', '', '']]);
+  assert.ok(err.some((e) => /77 o 15/.test(e)));
+});

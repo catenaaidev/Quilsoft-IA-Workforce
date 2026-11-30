@@ -1,5 +1,5 @@
 import {
-  buildWorknetDraft, learnFromHistory, toCanonicalRow, worknetLayout, validateWorknetRows, worknetCsvText,
+  buildWorknetDraft, formatoDe, learnFromHistory, toCanonicalRow, worknetLayout, validateWorknetRows, worknetCsvText,
   type ClientProfile, type ProductProfile, type WorknetDraft,
 } from '@workforce/domain';
 import type { Bindings } from './types';
@@ -71,15 +71,57 @@ export async function borradorWorknet(env: Bindings, orderId: string): Promise<B
   const o = await env.DB.prepare('SELECT id, order_number, client, issued_at, received_at, notes FROM orders WHERE id = ?').bind(orderId)
     .first<{ id: string; order_number: string | null; client: string | null; issued_at: string | null; received_at: string | null; notes: string | null }>();
   if (!o) return null;
-  const lineas = (await env.DB.prepare('SELECT sku, quantity, unit_price FROM order_lines WHERE order_id = ? ORDER BY sort_order').bind(orderId)
-    .all<{ sku: string; quantity: number; unit_price: number | null }>()).results ?? [];
+  let lineas: { sku: string; quantity: number; unit_price: number | null; price_source?: string | null }[];
+  try { lineas = (await env.DB.prepare('SELECT sku, quantity, unit_price, price_source FROM order_lines WHERE order_id = ? ORDER BY sort_order').bind(orderId).all<any>()).results ?? []; }
+  catch { lineas = (await env.DB.prepare('SELECT sku, quantity, unit_price FROM order_lines WHERE order_id = ? ORDER BY sort_order').bind(orderId).all<any>()).results ?? []; }
+  // Datos del producto en el histórico de pedidos (allocations): botellas por caja (para la regla de pallets).
+  const productos = new Map<string, { deposito: string | null; producto: string }>();
+  try {
+    const skus = [...new Set(lineas.map((l) => l.sku.trim()).filter(Boolean))];
+    if (skus.length) for (const x of (await env.DB.prepare(`SELECT codigo, deposito, producto FROM historial_productos WHERE codigo IN (${skus.map(() => '?').join(',')})`).bind(...skus).all<{ codigo: string; deposito: string | null; producto: string }>()).results ?? []) productos.set(x.codigo, x);
+  } catch { /* sin histórico de productos */ }
   const h = await cargarHistorial(env);
   const cliente = await resolverCliente(env, orderId, o.client, h);
+  // Fecha PO = cuando el cliente manda la OC (fecha del correo); si no hay correo, la fecha de la OC.
+  const correo = await env.DB.prepare('SELECT received_at FROM received_emails WHERE order_id = ? LIMIT 1').bind(orderId).first<{ received_at: string | null }>().catch(() => null);
+  const fechaPo = (correo?.received_at && /^\d{4}-\d{2}-\d{2}/.test(correo.received_at) ? correo.received_at : null) ?? o.issued_at ?? o.received_at;
+  const listaDashboard = await listaDelDashboard(env, orderId, o.client, cliente.perfil?.clientCode ?? null);
+  const ajustes: Record<string, string> = {};
+  try { for (const a of (await env.DB.prepare('SELECT fila, columna, valor FROM borrador_ajustes WHERE order_id = ?').bind(orderId).all<{ fila: number; columna: number; valor: string }>()).results ?? []) ajustes[`${a.fila < 0 ? '*' : a.fila}:${a.columna}`] = a.valor; }
+  catch { /* antes de la migración 0010 */ }
   const draft = buildWorknetDraft({
-    orderNumber: o.order_number, receivedAt: o.received_at, issuedAt: o.issued_at, observations: o.notes, client: cliente.perfil,
-    lines: lineas.map((l) => ({ sku: l.sku, quantity: l.quantity > 0 ? Number(l.quantity) : null, unitPrice: l.unit_price === null ? null : Number(l.unit_price), product: h.products.get(l.sku.trim()) ?? null })),
+    orderNumber: o.order_number, receivedAt: o.received_at, issuedAt: fechaPo, today: new Date().toISOString().slice(0, 10), observations: o.notes, client: cliente.perfil,
+    priceListCode: listaDashboard, edits: ajustes,
+    lines: lineas.map((l) => {
+      const p = productos.get(l.sku.trim());
+      const botellas = p ? Number(formatoDe(p.producto)) || null : null;
+      return { sku: l.sku, quantity: l.quantity > 0 ? Number(l.quantity) : null, unitPrice: l.unit_price === null ? null : Number(l.unit_price), product: h.products.get(l.sku.trim()) ?? null,
+        deposit: p?.deposito ?? null, bottlesPerBox: botellas, priceOrigin: l.price_source === 'historial' ? 'historial' as const : 'oc' as const };
+    }),
   });
   return { draft, cliente, errores: validateWorknetRows(draft.rows), historial: { fuentes: h.sources, filas: h.rows } };
+}
+
+/**
+ * Lista de precios según el maestro "Dashboard Reporte de Ventas ME" (customer_price_lists):
+ * primero la que confirmó una persona; si no, la del cliente por nombre (el de la OC o el del
+ * histórico de pedidos para ese código de cliente). Solo si hay una única lista posible.
+ */
+async function listaDelDashboard(env: Bindings, orderId: string, clienteOc: string | null, codigoCliente: string | null): Promise<string | null> {
+  const confirmada = await env.DB.prepare('SELECT list_code FROM order_price_list_assignments WHERE order_id = ?').bind(orderId).first<{ list_code: string }>().catch(() => null);
+  if (confirmada?.list_code) return confirmada.list_code;
+  const nombres = new Set<string>();
+  if (clienteOc && !/^\d{6}[A-Z]*$/.test(clienteOc.trim())) nombres.add(clienteOc.trim());
+  const suf = /^\d{3}(\d{3})/.exec(String(codigoCliente ?? clienteOc ?? '').trim())?.[1];
+  if (suf) {
+    try { for (const r of (await env.DB.prepare('SELECT cliente FROM historial_clientes WHERE sufijo = ? ORDER BY veces DESC LIMIT 3').bind(suf).all<{ cliente: string }>()).results ?? []) nombres.add(r.cliente); }
+    catch { /* sin histórico */ }
+  }
+  for (const n of nombres) {
+    const r = (await env.DB.prepare('SELECT DISTINCT primary_list_code FROM customer_price_lists WHERE enabled = 1 AND client_name = ? COLLATE NOCASE').bind(n).all<{ primary_list_code: string }>()).results ?? [];
+    if (r.length === 1) return r[0].primary_list_code;
+  }
+  return null;
 }
 
 export const textoCsvWorknet = worknetCsvText;

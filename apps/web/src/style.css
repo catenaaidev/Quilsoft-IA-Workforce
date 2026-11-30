@@ -2,3 +2,16 @@
 :root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#17212b;background:#f7f8fa;font-synthesis:none}*{box-sizing:border-box}
 a{text-decoration:none}input,select,textarea,button{font:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}
 .panel{@apply bg-white rounded-2xl border border-slate-200 shadow-sm;} .field{@apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500;} .btn{@apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition disabled:opacity-50;} .btn-primary{@apply btn bg-brand-600 text-white hover:bg-brand-900;} .btn-secondary{@apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50;} .btn-danger{@apply btn border border-red-300 bg-red-50 text-red-700 hover:bg-red-100;} .label{@apply mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-500;} .th{@apply p-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500;} .td{@apply border-t border-slate-100 p-3 text-sm text-slate-700;} .status{@apply inline-flex rounded-full px-2.5 py-1 text-xs font-semibold;} .s-received{@apply bg-slate-100 text-slate-700;} .s-processing{@apply bg-blue-100 text-blue-800;} .s-review{@apply bg-amber-100 text-amber-800;} .s-blocked,.s-error{@apply bg-red-100 text-red-800;} .s-approved{@apply bg-emerald-100 text-emerald-800;} .s-csv_generated{@apply bg-violet-100 text-violet-800;} .s-completed{@apply bg-green-100 text-green-800;}
+
+/* Tema oscuro (botón en la barra superior) */
+html.dark{color-scheme:dark}
+html.dark body,html.dark .bg-slate-50{background:#0f1720!important}
+html.dark .panel,html.dark .bg-white,html.dark header{background:#16212c!important;border-color:#273544!important}
+html.dark .bg-slate-100{background:#1d2a37!important} html.dark .bg-slate-50\/50{background:#1d2a37!important}
+html.dark .text-slate-900,html.dark .text-slate-800,html.dark h1,html.dark h2,html.dark h3{color:#e6edf3!important}
+html.dark .text-slate-700,html.dark .text-slate-600{color:#c3cdd8!important} html.dark .text-slate-500,html.dark .text-slate-400{color:#8fa0b1!important}
+html.dark .border,html.dark .border-slate-200,html.dark .border-slate-100,html.dark .border-slate-300,html.dark .divide-y>*{border-color:#273544!important}
+html.dark .field,html.dark .btn-secondary{background:#1d2a37!important;border-color:#334456!important;color:#e6edf3!important}
+html.dark .td{border-color:#273544!important;color:#c3cdd8!important} html.dark .th{color:#8fa0b1!important}
+html.dark .hover\:bg-slate-50:hover,html.dark .hover\:bg-teal-50:hover{background:#1d2a37!important}
+html.dark .bg-amber-50{background:#3a2e12!important} html.dark .bg-teal-50,html.dark .bg-sky-50{background:#12303a!important} html.dark .bg-red-50{background:#3a1717!important} html.dark .bg-green-50{background:#13321f!important}

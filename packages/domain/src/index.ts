@@ -89,3 +89,4 @@ export function sniffMime(bytes:ArrayBuffer,filename=''):string|null {
  return null;
 }
 export * from './worknet.js';
+export * from './matching.js';

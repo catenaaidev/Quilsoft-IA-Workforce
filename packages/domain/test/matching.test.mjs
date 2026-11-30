@@ -1,0 +1,61 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { coincidirProducto, sufijosCliente, cosechaDe, formatoDe, normalizar } from '../dist/index.js';
+
+// Descripciones Worknet reales (sin precios) de productos de Gallo (sufijo 247) y Canadá (248).
+const P = (codigo, producto, marca, variedad, veces = 10, fecha = '2026-11-01') => ({ codigo, sufijo: codigo.split('-')[2], cosecha: '20' + codigo.split('-')[1], producto, marca, variedad, ultimo_precio: null, moneda: 'USD', veces, ultima_fecha: fecha });
+const GALLO = [
+  P('5970-25-247', 'AL CS 25 12X750 GOFRA MOAI', 'ALAMOS', 'CABERNET SAUVIGNON'),
+  P('5971-25-247', 'ALAMOS MB 25 12X750 GOFRA MOAI', 'ALAMOS', 'MALBEC', 5),
+  P('5975-25-247', 'AL MB 25 12X750 GOFRA MOAI M/N', 'ALAMOS', 'MALBEC', 129),
+  P('5976-25-247', 'AL SEL MB 25 12X75 GOFRA M/N', 'ALAMOS SELECCION', 'MALBEC'),
+  P('5970-26-247', 'AL CS 26 12X750 GOFRA MOAI', 'ALAMOS', 'CABERNET SAUVIGNON'),
+  P('5975-26-247', 'AL MB 26 12X750 GOFRA MOAI M/N', 'ALAMOS', 'MALBEC'),
+];
+
+test('normaliza abreviaturas, cosecha y formato como los escriben los clientes', () => {
+  assert.match(normalizar('ALAMS MEN CABSV 750ML'), /ALAMOS .*CABERNETSAUVIGNON/);
+  assert.equal(cosechaDe('ALAMS MEN MALBEC 750ML 12EA V25 OS'), '25');
+  assert.equal(cosechaDe('Catena Malbec 2024'), '24');
+  assert.equal(cosechaDe('AL MB 25 12X750 GOFRA'), '25');
+  assert.equal(formatoDe('750ML 12EA'), '12');
+  assert.equal(formatoDe('6x750'), '6');
+});
+
+test('Gallo: Cabernet V25 se asigna solo; Malbec queda a confirmar con la sugerencia correcta', () => {
+  const cs = coincidirProducto('ALAMS MEN CABSV 750ML 12EA V25 OS', GALLO);
+  assert.equal(cs.codigo, '5970-25-247');
+  assert.equal(cs.asignar, true);
+  assert.ok(cs.confianza >= 0.8);
+  // Dos códigos Malbec 12x750 2025: no se elige solo; primero el más usado/reciente.
+  const mb = coincidirProducto('ALAMS MEN MALBEC 750ML 12EA V25 OS', GALLO);
+  assert.equal(mb.asignar, false);
+  assert.equal(mb.candidatos[0].codigo, '5975-25-247');
+  assert.ok(mb.candidatos.some((c) => c.codigo === '5971-25-247'));
+  const sel = coincidirProducto('ALAMS MEN MALBEC SEL 750ML 12EA V25 OS', GALLO);
+  assert.equal(sel.codigo, '5976-25-247');
+  // La cosecha manda: V26 no toma el código 2025.
+  assert.equal(coincidirProducto('ALAMS MEN CABSV 750ML 12EA V26 OS', GALLO).codigo, '5970-26-247');
+});
+
+test('un código Worknet escrito en la OC se toma tal cual; sin parecido no se inventa nada', () => {
+  assert.deepEqual(coincidirProducto('Item 5976-25-247 Alamos', GALLO).codigo, '5976-25-247');
+  const nada = coincidirProducto('Producto desconocido XYZ', GALLO);
+  assert.equal(nada.codigo, null);
+  assert.equal(nada.asignar, false);
+  assert.equal(coincidirProducto('ALAMS MEN CABSV', []).codigo, null);
+});
+
+test('cliente por código Worknet, remitente o asunto; Bodegas Esmeralda nunca es el cliente', () => {
+  const C = [
+    { cliente: 'Gallo Family Vineyards', sufijo: '247', veces: 3646 }, { cliente: 'E&J Gallo Winery (CANADA)', sufijo: '248', veces: 1326 },
+    { cliente: 'GALL & GALL', sufijo: '787', veces: 900 }, { cliente: 'WINEBOW INC.', sufijo: '407', veces: 3956 }, { cliente: 'Litriva S.A.', sufijo: '637', veces: 1166 },
+    { cliente: 'BODEGAS ESMERALDA S.A.', sufijo: '001', veces: 50 },
+  ];
+  assert.deepEqual(sufijosCliente({ codigoCliente: '980637EXP' }, C)[0].sufijo, '637');
+  const gallo = sufijosCliente({ remitente: 'Jackie.Johnsen@ejgallo.com' }, C).map((x) => x.sufijo);
+  assert.deepEqual(gallo.sort(), ['247', '248']); // "GALL & GALL" no entra por tener "GALL"
+  assert.equal(sufijosCliente({ remitente: 'sandra@winebow.com' }, C)[0].sufijo, '407');
+  assert.equal(sufijosCliente({ nombre: 'BODEGAS ESMERALDA SA', remitente: 'smaza@catenazapata.com', asunto: 'Nueva orden Litriva 2668' }, C)[0].sufijo, '637');
+  assert.deepEqual(sufijosCliente({ nombre: 'BODEGAS ESMERALDA SA' }, C), []);
+});

@@ -2,6 +2,7 @@ import app from './app';
 import { pollCorporateMailbox } from './graph';
 import { synchronizeLoyal } from './loyal-sync';
 import { processDocument } from './processing';
+import { recibirCorreoReenviado } from './recibir-correo';
 import type { Bindings } from './types';
 export { PurchaseWorkflow } from './workflow';
 export { PurchaseAgent } from './agent';
@@ -25,6 +26,12 @@ export default {
     }
    }
   }
+ },
+ // Correos reenviados por Cloudflare Email Routing (alternativa a la lectura por Graph).
+ async email(message:ForwardableEmailMessage,env:Bindings) {
+  const raw=new Uint8Array(await new Response(message.raw).arrayBuffer());
+  try{ await recibirCorreoReenviado(env,{from:message.from,to:message.to,raw,rechazar:(m)=>message.setReject(m)}); }
+  catch(e){ console.error('EMAIL_FORWARD_FAILED',String((e as Error)?.message??e).slice(0,300)); message.setReject('Error al procesar el correo'); }
  },
  async scheduled(_event:ScheduledEvent,env:Bindings,ctx:ExecutionContext) {
   if(env.GRAPH_TENANT_ID&&env.GRAPH_CLIENT_ID&&env.GRAPH_CLIENT_SECRET&&env.GRAPH_MAILBOX)ctx.waitUntil(pollCorporateMailbox(env));

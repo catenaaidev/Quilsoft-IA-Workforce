@@ -7,9 +7,10 @@ import { Store } from './store';
 import { checkLoyal } from './loyal';
 import { buildDraftCsv } from './csv-draft';
 import { borradorWorknet, textoCsvWorknet, WORKNET_MAPPING_ID } from './worknet-draft';
-import expoRoutes from './expo-routes';
+import expoRoutes, { fuenteCorreo } from './expo-routes';
 import importarCorreoRoutes from './importar-correo';
 import paridadRoutes from './paridad-routes';
+import ingestaOutlookRoutes from './ingesta-outlook';
 import type { Bindings, AppVariables, Actor } from './types';
 const app=new Hono<{Bindings:Bindings;Variables:AppVariables}>();
 const parseUuid=z.string().uuid();
@@ -48,6 +49,8 @@ app.post('/api/sso/logout',async c=>{
  return c.json({ok:true});
 });
 app.route('/api/product-catalog',productCatalog);
+// Ingesta del lector de Outlook: se autentica con su propia clave, no con sesión BESA.
+app.route('/api',ingestaOutlookRoutes);
 app.use('/api/*',authenticate);
 app.get('/api/me',c=>c.json({actor:c.get('actor'),environment:c.env.APP_ENV}));
 // Simulador VISUAL y aislado: no consulta ni modifica OC, no crea aprobaciones.
@@ -346,8 +349,9 @@ app.post('/api/erp/masters/import',async c=>{try{
  }catch(e){return error(c,e);}});
 app.get('/api/integrations',async c=>{
  let ultima:any=null;try{ultima=await c.env.DB.prepare('SELECT started_at,finished_at,result,error FROM mail_poll_runs ORDER BY started_at DESC LIMIT 1').first();}catch{}
- const graph=!(c.env.GRAPH_TENANT_ID&&c.env.GRAPH_CLIENT_ID&&c.env.GRAPH_CLIENT_SECRET&&c.env.GRAPH_MAILBOX)?'pending':!ultima?'configured_not_verified':ultima.result==='ok'?'connected':'error';
- return c.json({graph,graphLastCheck:ultima,loyal:c.env.LOYAL_LOOKUP_URL_TEMPLATE&&c.env.LOYAL_READ_TOKEN&&c.env.LOYAL_APPROVED_VALUE?'configured_not_verified':'pending_official_api',erp:'manual_csv_upload_only',sso:c.env.IDENTITY?'configured_not_verified':'pending',documentProcessor:c.env.DOC_PROCESSOR_URL?'configured_not_verified':'optional',csvMapping:'worknet 22 columnas: ver detalle abajo'});
+ const fuente=fuenteCorreo(c.env);const minutos=ultima?(Date.now()-new Date(ultima.finished_at||ultima.started_at).getTime())/60000:Infinity;
+ const graph=!fuente?'pending':ultima&&ultima.result==='ok'&&minutos>10?'stale':!ultima?'configured_not_verified':ultima.result==='ok'?'connected':'error';
+ return c.json({graph,graphSource:fuente,graphLastCheck:ultima,loyal:c.env.LOYAL_LOOKUP_URL_TEMPLATE&&c.env.LOYAL_READ_TOKEN&&c.env.LOYAL_APPROVED_VALUE?'configured_not_verified':'pending_official_api',erp:'manual_csv_upload_only',sso:c.env.IDENTITY?'configured_not_verified':'pending',documentProcessor:c.env.DOC_PROCESSOR_URL?'configured_not_verified':'optional',csvMapping:'worknet 22 columnas: ver detalle abajo'});
 });
 import priceListRoutes from './price-list-routes';
 app.route('/api',priceListRoutes);

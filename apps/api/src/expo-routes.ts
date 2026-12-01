@@ -19,6 +19,8 @@ const fail = (c: any, e: unknown) => {
 };
 
 const graphConfigurado = (env: Bindings) => Boolean(env.GRAPH_TENANT_ID && env.GRAPH_CLIENT_ID && env.GRAPH_CLIENT_SECRET && env.GRAPH_MAILBOX);
+/** De dónde llegan los correos: Microsoft Graph (IT) o el lector de Outlook en una PC. */
+export const fuenteCorreo = (env: Bindings): 'graph' | 'outlook' | null => (graphConfigurado(env) ? 'graph' : (env.EXPO_INGEST_TOKEN?.trim().length ?? 0) >= 32 ? 'outlook' : null);
 const loyalConfigurado = (env: Bindings) => Boolean(env.LOYAL_LOOKUP_URL_TEMPLATE && env.LOYAL_READ_TOKEN && env.LOYAL_APPROVED_VALUE);
 
 async function ultimaConsulta(env: Bindings) {
@@ -29,11 +31,14 @@ async function ultimaConsulta(env: Bindings) {
 
 /** Estado real del correo: configurado ≠ conectado. Conectado = última consulta exitosa reciente. */
 function estadoCorreo(env: Bindings, ultima: any) {
-  if (!graphConfigurado(env)) return { estado: 'pendiente', detalle: 'Faltan credenciales de Microsoft Graph (IT).' };
-  if (!ultima) return { estado: 'sin_consultas', detalle: 'Configurado, todavía sin consultas registradas.' };
-  if (ultima.result === 'error') return { estado: 'error', detalle: ultima.error || 'Error en la última consulta' };
+  const fuente = fuenteCorreo(env);
+  if (!fuente) return { estado: 'pendiente', detalle: 'Sin lectura automática: falta el permiso de Microsoft Graph (IT) o instalar el lector de Outlook. Mientras tanto: Importar correo.' };
+  const como = fuente === 'outlook' ? 'Lector de Outlook' : 'Microsoft Graph';
+  if (!ultima) return { estado: 'sin_consultas', detalle: `${como}: configurado, todavía sin lecturas registradas.` };
+  if (ultima.result === 'error') return { estado: 'error', detalle: ultima.error || `${como}: error en la última lectura` };
   const minutos = (Date.now() - new Date(ultima.finished_at || ultima.started_at).getTime()) / 60000;
-  return minutos <= 10 ? { estado: 'conectado', detalle: `Última consulta exitosa hace ${Math.round(minutos)} min` } : { estado: 'atrasado', detalle: `Sin consultas exitosas hace ${Math.round(minutos)} min` };
+  return minutos <= 10 ? { estado: 'conectado', detalle: `${como}: última lectura hace ${Math.round(minutos)} min` }
+    : { estado: 'atrasado', detalle: `${como}: sin lecturas hace ${Math.round(minutos)} min${fuente === 'outlook' ? ' (¿la PC o Outlook están cerrados?)' : ''}` };
 }
 
 routes.get('/expo/estado', async (c) => {
@@ -90,7 +95,7 @@ routes.get('/agents/purchase-orders/metricas', async (c) => {
     const niveles = Object.fromEntries((porNivel.results ?? []).map((r) => [r.nivel, Number(r.n)]));
     const resueltas = Object.values(niveles).reduce((a, b) => a + b, 0);
     const sinAvanzada = resueltas - (niveles.avanzado ?? 0);
-    const estado = !graphConfigurado(env) ? 'integracion_pendiente' : ultima?.result === 'error' ? 'error' : Number(ej?.total ?? 0) > 0 ? 'procesamiento_real' : 'configurado';
+    const estado = !fuenteCorreo(env) ? 'integracion_pendiente' : ultima?.result === 'error' ? 'error' : Number(ej?.total ?? 0) > 0 ? 'procesamiento_real' : 'configurado';
     return c.json({
       estado,
       ultimaConsultaBuzon: ultima,

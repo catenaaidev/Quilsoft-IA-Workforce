@@ -4,6 +4,7 @@ import { requirePermission } from './auth';
 import { Store } from './store';
 import { cargarHistorial } from './worknet-draft';
 import { aplicarCoincidencias } from './coincidencias';
+import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
 
 /**
@@ -197,6 +198,8 @@ routes.get('/expo/ordenes/:id/vista', async (c) => {
           adjuntos: m.attachments.filter((a) => a.disposition !== 'inline').map((a) => a.filename ?? 'adjunto'), texto: (m.text ?? '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1500) };
       }
     } catch { correo = null; }
+    // Correos del lector de Outlook: se guardó remitente, asunto y texto (el .msg original queda aparte).
+    if (!correo) { try { const j = await env.DOCS.get(`emails/${id}/correo.json`); if (j) { const x = JSON.parse(await j.text()); correo = { de: x.de ?? null, asunto: x.asunto ?? null, fecha: x.fecha ?? null, adjuntos: x.adjuntos ?? [], texto: String(x.texto ?? '').slice(0, 1500) }; } } catch { /* sin datos */ } }
     if (!correo && rec) correo = { de: rec.sender_address, asunto: rec.subject, fecha: rec.received_at, adjuntos: docs.map((d: any) => d.original_filename), texto: '' };
     const total = lineas.reduce((s: number, l: any) => s + (l.unit_price !== null ? Number(l.quantity) * Number(l.unit_price) : 0), 0);
     return c.json({
@@ -437,7 +440,7 @@ routes.get('/expo/rutinas', async (c) => {
   try {
     requirePermission(c.get('actor'), 'agents.read');
     const env = c.env;
-    const graph = Boolean(env.GRAPH_TENANT_ID && env.GRAPH_CLIENT_ID && env.GRAPH_CLIENT_SECRET && env.GRAPH_MAILBOX);
+    const fuente = fuenteCorreo(env), graph = fuente !== null;
     const loyal = Boolean(env.LOYAL_LOOKUP_URL_TEMPLATE && env.LOYAL_READ_TOKEN && env.LOYAL_APPROVED_VALUE);
     const [buzon, buzon24, proc, proc24, loyalUlt, imp] = await Promise.all([
       env.DB.prepare('SELECT started_at, result, error FROM mail_poll_runs ORDER BY started_at DESC LIMIT 1').first<any>().catch(() => null),
@@ -451,8 +454,8 @@ routes.get('/expo/rutinas', async (c) => {
     const proxMinuto = new Date(Math.ceil((ahora.getTime() + 1) / 60000) * 60000).toISOString();
     const prox4h = (() => { const d = new Date(ahora); d.setUTCMinutes(0, 0, 0); do d.setUTCHours(d.getUTCHours() + 1); while (d.getUTCHours() % 4 !== 0); return d.toISOString(); })();
     return c.json([
-      { id: 'buzon', nombre: 'Lectura del buzón exportorders', agente: 'Órdenes de compra', frecuencia: 'Cada minuto', ultima: buzon?.started_at ?? null, proxima: graph ? proxMinuto : null,
-        estado: !graph ? 'pendiente' : buzon?.result === 'error' ? 'error' : buzon ? 'ok' : 'sin_corridas', detalle: !graph ? 'Faltan credenciales de Microsoft Graph (IT). Mientras tanto: Importar correo.' : `${Number(buzon24?.n ?? 0)} consultas en 24 h, ${Number(buzon24?.err ?? 0)} con error`, error: buzon?.error ?? null },
+      { id: 'buzon', nombre: fuente === 'outlook' ? 'Lector de Outlook (buzón exportorders)' : 'Lectura del buzón exportorders', agente: 'Órdenes de compra', frecuencia: fuente === 'outlook' ? 'Cada 2 minutos, mientras la PC y Outlook estén abiertos' : 'Cada minuto', ultima: buzon?.started_at ?? null, proxima: fuente === 'graph' ? proxMinuto : null,
+        estado: !graph ? 'pendiente' : buzon?.result === 'error' ? 'error' : buzon ? 'ok' : 'sin_corridas', detalle: !graph ? 'Sin lectura automática: falta el permiso de Microsoft Graph (IT) o instalar el lector de Outlook. Mientras tanto: Importar correo.' : `${Number(buzon24?.n ?? 0)} lecturas en 24 h, ${Number(buzon24?.err ?? 0)} con error`, error: buzon?.error ?? null },
       { id: 'procesamiento', nombre: 'Lectura y extracción de documentos', agente: 'Órdenes de compra', frecuencia: 'Al llegar cada documento (cola)', ultima: proc?.created_at ?? null, proxima: null,
         estado: proc?.status === 'error' ? 'revisar' : proc ? 'ok' : 'sin_corridas', detalle: `${Number(proc24?.n ?? 0)} documentos en 24 h, ${Number(proc24?.err ?? 0)} con error`, error: proc?.error ?? null },
       { id: 'loyal', nombre: 'Revalidación de fichas en Loyal', agente: 'Órdenes de compra', frecuencia: 'Cada 4 horas', ultima: loyalUlt?.occurred_at ?? null, proxima: loyal ? prox4h : null,

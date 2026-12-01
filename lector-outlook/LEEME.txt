@@ -1,0 +1,37 @@
+﻿EXPO AI Agent - LECTOR DE CORREO (Outlook)
+===========================================
+
+Qué hace
+--------
+Lee los correos nuevos del buzón exportorders@catenazapata.com en el Outlook de este equipo y los
+manda a EXPO AI Agent, que crea las órdenes de compra. Corre solo cada 2 minutos.
+SOLO LEE: no envía, no responde, no reenvía, no mueve, no borra ni marca como leído ningún correo.
+
+Requisitos del servidor
+-----------------------
+1. Windows con Outlook CLÁSICO (Microsoft 365 / Office de escritorio). El "Outlook nuevo" no sirve.
+2. Outlook configurado con el buzón exportorders@catenazapata.com (como cuenta o buzón compartido).
+3. Un usuario de Windows con la sesión ABIERTA y Outlook ABIERTO.
+   En un servidor por escritorio remoto: al terminar, DESCONECTAR la sesión (cerrar la ventana),
+   NO "cerrar sesión". Si se cierra la sesión, el lector se detiene hasta que se vuelva a entrar.
+4. Salida a internet por HTTPS hacia https://quilsoft-ia-workforce.besa-junin.workers.dev
+5. La clave del lector (la entrega quien administra EXPO AI Agent; NO viene en este paquete).
+
+Instalación (5 minutos)
+-----------------------
+1. Copiar esta carpeta al servidor y entrar con el usuario que tiene Outlook.
+2. Abrir Outlook y esperar que termine de sincronizar.
+3. Doble clic en INSTALAR.cmd
+4. Pegar la clave cuando la pida (no se ve al escribir) y presionar Enter.
+   El instalador verifica todo antes de instalar: Outlook, el buzón, la conexión y la clave.
+5. Al final muestra la lista de correos que va a leer. En unos minutos aparecen en
+   EXPO AI Agent > Órdenes de compra. En Integraciones el buzón figura "Conectado".
+6. Borrar el archivo con la clave del lugar donde se la haya copiado.
+
+Otros
+-----
+- PROBAR.cmd: muestra qué correos leería, sin mandar nada.
+- DESINSTALAR.cmd: quita la tarea programada y la clave. Los correos no se tocan.
+- Registro de lo que hace: %LOCALAPPDATA%\EXPO-AI-Agent\lector.log
+- La primera vez lee los correos de los últimos 7 días. Cada correo se manda una sola vez.
+- Si el equipo se apaga, al volver lee lo que llegó mientras tanto (hasta 7 días).

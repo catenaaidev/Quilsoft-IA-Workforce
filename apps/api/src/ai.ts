@@ -94,6 +94,33 @@ export function extraerWorknetCsv(texto: string): Extraccion | null {
   };
 }
 
+/**
+ * N1: "PEDIDO INTERNO DE PRODUCCION" de Bodegas Esmeralda (TXT de ancho fijo que llega adjunto).
+ * Trae los códigos Worknet exactos, así que se lee sin IA. Devuelve null si no es ese formato.
+ */
+export function extraerPedidoInterno(texto: string): Extraccion | null {
+  if (!/PEDIDO INTERNO DE PRODUCCION/i.test(texto)) return null;
+  const campo = (etiqueta: string) => new RegExp(`${etiqueta}\\s*:\\s*([^\\n]*?)(?:\\s{2,}[A-Z.]+\\s*:|\\s*$)`, 'm').exec(texto)?.[1].trim() || null;
+  const fecha = (v: string | null) => { const m = v && /^(\d{2})\/(\d{2})\/(\d{2}|\d{4})$/.exec(v); return m ? `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2]}-${m[1]}` : null; };
+  const pedido = /PEDIDO INTERNO DE PRODUCCION Nro\.\s*:\s*(\S+)/i.exec(texto)?.[1] ?? null;
+  const obs = /OBSERVACIONES\s*:\s*([\s\S]*?)\n-{10,}/.exec(texto)?.[1].split('\n').map((l) => l.trim()).filter(Boolean).join(' ') ?? '';
+  const moneda = campo('MONEDA');
+  const lineas: Extraccion['lines'] = [];
+  const re = /^\s*(\d+)\s+(\d{1,6}-\d{2,4}[A-Za-z0-9-]*)\s+(.+?)\s+\d+\s+[\d.]+\s+([\d.]+)\s+([\d.]+)\s+[\d.]+\s+[\d.]+\s*$/;
+  for (const l of texto.split(/\r?\n/)) {
+    const m = re.exec(l);
+    if (m) lineas.push({ sku: m[2], description: m[3].trim(), quantity: Number(m[1]), unit: 'cajas', unitPrice: Number(m[5]), currency: moneda && /DOLAR/i.test(moneda) ? 'USD' : moneda, sourceText: l.trim().slice(0, 120) });
+  }
+  if (!lineas.length) return null;
+  return {
+    orderNumber: campo('P\\.O\\.') || pedido, client: campo('RAZON SOCIAL'), issuedAt: fecha(campo('FECHA')),
+    requestedLoadAt: fecha(campo('F\\.CARGA')), currency: lineas[0].currency, incoterm: campo('INCOTERMS'),
+    destination: campo('PUERTO DE LLEGADA') || campo('PAIS DE ENTREGA'),
+    observations: [pedido && `Pedido interno ${pedido}`, obs].filter(Boolean).join('. ') || null,
+    lines: lineas,
+  };
+}
+
 export async function presupuestos(env: Bindings): Promise<{ documento: number; dia: number; mes: number; usadoDia: number; usadoMes: number }> {
   const b = (await env.DB.prepare('SELECT scope, max_tokens FROM ai_budgets').all<{ scope: string; max_tokens: number }>()).results ?? [];
   const get = (s: string, d: number) => Number(b.find((x) => x.scope === s)?.max_tokens ?? d);

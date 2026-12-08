@@ -33,27 +33,33 @@ describe('Loyal QMS: sesión y consultas', () => {
 
   const login = (ok = true) => new Response(null, { status: 302, headers: ok ? { location: BASE + '/', 'set-cookie': 'JSESSIONID=abc123; Path=/; Secure; HttpOnly' } : { location: 'login.jsp?login_error=1', 'set-cookie': 'JSESSIONID=nueva; Path=/' } });
   const json = (b: unknown) => Response.json(b);
+  // Pasos previos del navegador: login.jsp da la cookie inicial y la pantalla pide empresas y módulos.
+  const previo = (url: string) => url.endsWith('/login.jsp') ? new Response('<html></html>', { headers: { 'set-cookie': 'JSESSIONID=previa; Path=/' } }) : url.includes('/rest/companies') ? json({ companies: [[1, 'BESA']] }) : null;
 
   it('inicia sesión una vez, reutiliza la cookie y solo lee', async () => {
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       llamadas.push({ url, init });
+      const p = previo(url); if (p) return p;
       return url.endsWith('/j_spring_security_check') ? login() : json(busqueda([accion(JSON.parse(String(init!.body)).search, 'Cumplida', 'comm.action.status.complete')]));
     });
     expect(loyalConfigurado(env)).toBe(true);
     expect((await checkLoyal(env, '341-26SC')).status).toBe('approved');
     expect((await checkLoyal(env, '283-25-236')).status).toBe('approved');
-    expect(llamadas.map((l) => new URL(l.url).pathname)).toEqual(['/j_spring_security_check', '/rest/search/simpleSearch', '/rest/search/simpleSearch']);
-    const busq = llamadas[1].init!;
+    expect(llamadas.map((l) => new URL(l.url).pathname)).toEqual(['/login.jsp', '/rest/companies', '/rest/companies/1/modules', '/j_spring_security_check', '/rest/search/simpleSearch', '/rest/search/simpleSearch']);
+    const busq = llamadas[4].init!;
     expect((busq.headers as Record<string, string>).cookie).toBe('JSESSIONID=abc123');
     expect(JSON.parse(String(busq.body))).toMatchObject({ search: '341-26SC', start: 0, length: 50 });
-    const form = new URLSearchParams(String(llamadas[0].init!.body));
+    const form = new URLSearchParams(String(llamadas[3].init!.body));
+    expect((llamadas[3].init!.headers as Record<string, string>).cookie).toBe('JSESSIONID=previa');
     expect(Object.fromEntries(form)).toMatchObject({ username: 'tecnico', j_companyId: '1', j_moduleId: '2' });
-    expect(llamadas.every((l) => l.init?.method === 'POST' && l.init?.redirect === 'manual')).toBe(true);
+    expect(llamadas.every((l) => l.init?.redirect === 'manual')).toBe(true);
+    expect(llamadas.filter((l) => l.init?.method === 'POST').map((l) => new URL(l.url).pathname)).toEqual(['/j_spring_security_check', '/rest/search/simpleSearch', '/rest/search/simpleSearch']);
   });
 
   it('si la sesión vence (redirige al login) vuelve a entrar una vez', async () => {
     let busquedas = 0;
     vi.stubGlobal('fetch', async (url: string) => {
+      const p = previo(url); if (p) return p;
       if (url.endsWith('/j_spring_security_check')) return login();
       busquedas++;
       return busquedas === 1 ? new Response(null, { status: 302, headers: { location: BASE + '/login.jsp' } }) : json(busqueda([accion('900-25-100', 'Ejecución de Acción', 'comm.action.status.execution')]));
@@ -63,7 +69,7 @@ describe('Loyal QMS: sesión y consultas', () => {
 
   it('usuario o contraseña incorrectos, error de red o host privado: nunca aprueba', async () => {
     const intentos = vi.fn(async () => login(false));
-    vi.stubGlobal('fetch', intentos);
+    vi.stubGlobal('fetch', async (url: string) => previo(url) ?? intentos());
     expect(await checkLoyal(env, '900-25-100')).toMatchObject({ status: 'unknown', blockReason: 'Loyal QMS rechazó el inicio de sesión (usuario o contraseña incorrectos)' });
     // Pausa: las líneas siguientes no vuelven a intentar (evita bloquear el usuario en Loyal)
     expect((await checkLoyal(env, '901-25-100')).blockReason).toContain('se reintenta más tarde');

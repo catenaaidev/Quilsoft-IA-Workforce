@@ -69,6 +69,9 @@ describe('Loyal QMS: sesión y consultas', () => {
     expect((await checkLoyal(env, '901-25-100')).blockReason).toContain('se reintenta más tarde');
     expect((await checkLoyal(env, '902-25-100')).status).toBe('unknown');
     expect(intentos).toHaveBeenCalledTimes(1);
+    // Con credenciales nuevas la pausa se levanta y vuelve a intentar
+    await checkLoyal({ ...env, LOYAL_QMS_PASSWORD: 'clave-nueva' }, '903-25-100');
+    expect(intentos).toHaveBeenCalledTimes(2);
     _reiniciarSesionQms();
     vi.stubGlobal('fetch', async () => { throw new Error('red caída'); });
     expect((await checkLoyal(env, '900-25-100')).status).toBe('unknown');

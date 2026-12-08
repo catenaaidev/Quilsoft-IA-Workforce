@@ -31,7 +31,7 @@ describe('Loyal QMS: sesión y consultas', () => {
   beforeEach(() => { _reiniciarSesionQms(); llamadas = []; });
   afterEach(() => vi.unstubAllGlobals());
 
-  const login = (ok = true) => new Response(null, { status: 302, headers: ok ? { location: BASE + '/', 'set-cookie': 'JSESSIONID=abc123; Path=/; Secure; HttpOnly' } : { location: BASE + '/login.jsp?error=1' } });
+  const login = (ok = true) => new Response(null, { status: 302, headers: ok ? { location: BASE + '/', 'set-cookie': 'JSESSIONID=abc123; Path=/; Secure; HttpOnly' } : { location: 'login.jsp?login_error=1', 'set-cookie': 'JSESSIONID=nueva; Path=/' } });
   const json = (b: unknown) => Response.json(b);
 
   it('inicia sesión una vez, reutiliza la cookie y solo lee', async () => {
@@ -56,20 +56,33 @@ describe('Loyal QMS: sesión y consultas', () => {
     vi.stubGlobal('fetch', async (url: string) => {
       if (url.endsWith('/j_spring_security_check')) return login();
       busquedas++;
-      return busquedas === 1 ? new Response(null, { status: 302, headers: { location: BASE + '/login.jsp' } }) : json(busqueda([accion('X-1', 'Ejecución de Acción', 'comm.action.status.execution')]));
+      return busquedas === 1 ? new Response(null, { status: 302, headers: { location: BASE + '/login.jsp' } }) : json(busqueda([accion('900-25-100', 'Ejecución de Acción', 'comm.action.status.execution')]));
     });
-    expect(await checkLoyal(env, 'X-1')).toMatchObject({ status: 'pending', stage: 'Ejecución de Acción' });
+    expect(await checkLoyal(env, '900-25-100')).toMatchObject({ status: 'pending', stage: 'Ejecución de Acción' });
   });
 
   it('usuario o contraseña incorrectos, error de red o host privado: nunca aprueba', async () => {
-    vi.stubGlobal('fetch', async () => login(false));
-    expect(await checkLoyal(env, 'X-1')).toMatchObject({ status: 'unknown', blockReason: 'No se pudo iniciar sesión en Loyal QMS' });
+    const intentos = vi.fn(async () => login(false));
+    vi.stubGlobal('fetch', intentos);
+    expect(await checkLoyal(env, '900-25-100')).toMatchObject({ status: 'unknown', blockReason: 'Loyal QMS rechazó el inicio de sesión (usuario o contraseña incorrectos)' });
+    // Pausa: las líneas siguientes no vuelven a intentar (evita bloquear el usuario en Loyal)
+    expect((await checkLoyal(env, '901-25-100')).blockReason).toContain('se reintenta más tarde');
+    expect((await checkLoyal(env, '902-25-100')).status).toBe('unknown');
+    expect(intentos).toHaveBeenCalledTimes(1);
     _reiniciarSesionQms();
     vi.stubGlobal('fetch', async () => { throw new Error('red caída'); });
-    expect((await checkLoyal(env, 'X-1')).status).toBe('unknown');
+    expect((await checkLoyal(env, '900-25-100')).status).toBe('unknown');
     const llamado = vi.fn();
     vi.stubGlobal('fetch', llamado);
-    expect((await checkLoyal({ ...env, LOYAL_QMS_URL: 'http://192.168.0.5' }, 'X-1')).source).toBe('unconfigured');
+    expect((await checkLoyal({ ...env, LOYAL_QMS_URL: 'http://192.168.0.5' }, '900-25-100')).source).toBe('unconfigured');
+    expect(llamado).not.toHaveBeenCalled();
+  });
+
+  it('no consulta Loyal con un código del cliente o una descripción', async () => {
+    const llamado = vi.fn();
+    vi.stubGlobal('fetch', llamado);
+    for (const sku of ['110120722', 'MALBEC 750ML'])
+      expect(await checkLoyal(env, sku)).toMatchObject({ status: 'unknown', blockReason: 'Falta confirmar el código Worknet de esta línea' });
     expect(llamado).not.toHaveBeenCalled();
   });
 

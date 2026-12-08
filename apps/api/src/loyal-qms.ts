@@ -14,9 +14,20 @@ import type { LoyalResult } from './loyal';
 const COMPLETA = 'comm.action.status.complete';
 const SESION_MS = 10 * 60 * 1000;
 const TIMEOUT_MS = 12000;
+/** Producto-cosecha y, opcionalmente, sufijo de cliente/variante: 5974-25-248, 341-26SC, 2853-25-407-A. */
+export const CODIGO_WORKNET = /^\d{1,6}-\d{2,4}[A-Za-z0-9-]{0,14}$/;
 
 type Sesion = { base: string; usuario: string; cookie: string; vence: number };
 let sesion: Sesion | null = null; // se reutiliza dentro del mismo isolate; nunca se persiste
+/** Tras un inicio de sesión rechazado no se reintenta por un tiempo: evita bloquear el usuario en Loyal. */
+const PAUSA_LOGIN_MS = 30 * 60 * 1000;
+let loginRechazado: { usuario: string; hasta: number; motivo: string } | null = null;
+/** Códigos que Loyal devuelve en login.jsp?login_error=N (tomados de su pantalla de inicio). */
+const MOTIVO_LOGIN: Record<string, string> = {
+  '1': 'usuario o contraseña incorrectos', '2': 'usuario bloqueado', '3': 'sin licencia disponible',
+  '4': 'empresa incorrecta', '5': 'usuario deshabilitado',
+};
+class LoginRechazado extends Error {}
 
 export const qmsConfigurado = (env: Bindings) => Boolean(env.LOYAL_QMS_URL && env.LOYAL_QMS_USER && env.LOYAL_QMS_PASSWORD);
 
@@ -51,7 +62,10 @@ async function iniciarSesion(env: Bindings, base: string): Promise<string> {
   const destino = res.headers.get('location') || '';
   const cookie = cookiesDe(res);
   // Éxito = redirección fuera de la página de login, con cookie de sesión.
-  if (res.status < 300 || res.status >= 400 || /login\.jsp|error/i.test(destino) || !cookie) throw new Error('LOYAL_LOGIN_FAILED');
+  if (res.status < 300 || res.status >= 400 || /login\.jsp|error/i.test(destino) || !cookie) {
+    const codigo = destino.match(/login_error=(\d+)/)?.[1];
+    throw new LoginRechazado(codigo ? (MOTIVO_LOGIN[codigo] ?? `código ${codigo}`) : `respuesta inesperada (HTTP ${res.status})`);
+  }
   return cookie;
 }
 
@@ -85,6 +99,11 @@ export async function consultarQms(env: Bindings, sku: string): Promise<LoyalRes
   const base = baseSegura(env.LOYAL_QMS_URL || '');
   if (!base) return { sku, status: 'unknown', source: 'unconfigured', blockReason: 'URL de Loyal QMS inválida o no autorizada' };
   if (!sku.trim()) return { sku, status: 'unknown', source: 'unconfigured', blockReason: 'Línea sin código de producto' };
+  // Loyal usa el código Worknet (p. ej. 5974-25-248 o 341-26SC). Un código del cliente o una
+  // descripción daría "sin ficha" engañoso: primero hay que confirmar el código Worknet.
+  if (!CODIGO_WORKNET.test(sku.trim())) return { sku, status: 'unknown', source: 'unconfigured', blockReason: 'Falta confirmar el código Worknet de esta línea' };
+  if (loginRechazado && loginRechazado.usuario === env.LOYAL_QMS_USER && loginRechazado.hasta > Date.now())
+    return { sku, status: 'unknown', source: 'loyal-api', blockReason: `Loyal QMS rechazó el inicio de sesión (${loginRechazado.motivo}); se reintenta más tarde` };
   try {
     for (let intento = 0; intento < 2; intento++) {
       if (!sesion || sesion.base !== base || sesion.usuario !== env.LOYAL_QMS_USER || sesion.vence < Date.now() || intento > 0)
@@ -97,10 +116,15 @@ export async function consultarQms(env: Bindings, sku: string): Promise<LoyalRes
     return { sku, status: 'unknown', source: 'loyal-api', blockReason: 'Loyal QMS no devolvió datos; no se desbloquea la OC' };
   } catch (e) {
     sesion = null;
-    const login = String((e as Error)?.message) === 'LOYAL_LOGIN_FAILED';
-    return { sku, status: 'unknown', source: 'loyal-api', blockReason: login ? 'No se pudo iniciar sesión en Loyal QMS' : 'No se pudo consultar Loyal QMS; no se desbloquea la OC' };
+    if (e instanceof LoginRechazado) {
+      loginRechazado = { usuario: env.LOYAL_QMS_USER!, hasta: Date.now() + PAUSA_LOGIN_MS, motivo: e.message };
+      console.error('LOYAL_QMS_LOGIN_REJECTED', e.message); // solo el motivo; nunca usuario ni contraseña
+      return { sku, status: 'unknown', source: 'loyal-api', blockReason: `Loyal QMS rechazó el inicio de sesión (${e.message})` };
+    }
+    console.error('LOYAL_QMS_QUERY_FAILED', String((e as Error)?.message ?? e).slice(0, 200));
+    return { sku, status: 'unknown', source: 'loyal-api', blockReason: 'No se pudo consultar Loyal QMS; no se desbloquea la OC' };
   }
 }
 
 /** Solo para pruebas. */
-export const _reiniciarSesionQms = () => { sesion = null; };
+export const _reiniciarSesionQms = () => { sesion = null; loginRechazado = null; };

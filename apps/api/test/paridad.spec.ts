@@ -52,9 +52,10 @@ describe('Resumen y bandeja con datos reales', () => {
   it('OC bloqueada: qué ficha la frena (con etapa interna) y desde cuándo está en ese paso', async () => {
     const db = env.DB.raw;
     db.prepare("INSERT INTO fichas_seguimiento(id,sku,stage,created_by,stage_since) VALUES ('f1','285-24-407','diseno','system','2026-11-01 10:00:00')").run();
+    db.prepare("UPDATE order_lines SET loyal_state = 'Verificada Efectiva' WHERE sku = '285-24-407'").run();
     const { body } = await get('/api/expo/ordenes-datos');
     const a = body.find((o: any) => o.id.endsWith('1')), b = body.find((o: any) => o.id.endsWith('2'));
-    expect(a.frenadaPor).toEqual([{ sku: '285-24-407', estado: 'missing', etapa: 'diseno', etapaDesde: '2026-11-01 10:00:00' }]);
+    expect(a.frenadaPor).toEqual([{ sku: '285-24-407', estado: 'missing', estadoLoyal: 'Verificada Efectiva', etapa: 'diseno', etapaDesde: '2026-11-01 10:00:00' }]);
     expect(a.statusSince).toBeTruthy();
     expect(b.frenadaPor).toEqual([]); // no bloqueada: no se listan fichas aunque tenga una sin confirmar
   });

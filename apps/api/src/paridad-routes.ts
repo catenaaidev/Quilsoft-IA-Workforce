@@ -67,7 +67,7 @@ const etiquetaFormato = (mime: string | null) => {
 };
 
 /** Ficha que frena una OC bloqueada: estado en la OC y, si se sigue internamente, etapa y desde cuándo. */
-type FichaQueFrena = { sku: string; estado: string; etapa: string | null; etapaDesde: string | null };
+type FichaQueFrena = { sku: string; estado: string; estadoLoyal: string | null; etapa: string | null; etapaDesde: string | null };
 type FilaOrden = { id: string; status: string; client: string | null; origin: string; formato: string; valor: number | null; moneda: string | null; mercado: string; lineas: number;
   statusSince: string | null; frenadaPor: FichaQueFrena[] };
 
@@ -77,15 +77,15 @@ export async function datosOrdenes(env: Bindings): Promise<FilaOrden[]> {
     .all<{ id: string; status: string; client: string | null; origin: string; status_since: string | null }>()).results ?? [];
   if (!ordenes.length) return [];
   // Solo para OC bloqueadas: qué códigos no tienen ficha aprobada (uno por código, en el orden de la OC).
-  const frenos = (await env.DB.prepare(`SELECT l.order_id, l.sku, l.technical_status estado, f.stage etapa, f.stage_since etapa_desde
+  const frenos = (await env.DB.prepare(`SELECT l.order_id, l.sku, l.technical_status estado, l.loyal_state estado_loyal, f.stage etapa, f.stage_since etapa_desde
       FROM order_lines l JOIN orders o ON o.id = l.order_id LEFT JOIN fichas_seguimiento f ON f.sku = l.sku
       WHERE o.status = 'blocked' AND l.technical_status <> 'approved' ORDER BY l.order_id, l.sort_order`)
-    .all<{ order_id: string; sku: string; estado: string; etapa: string | null; etapa_desde: string | null }>()).results ?? [];
+    .all<{ order_id: string; sku: string; estado: string; estado_loyal: string | null; etapa: string | null; etapa_desde: string | null }>()).results ?? [];
   const frenosPorOrden = new Map<string, FichaQueFrena[]>();
   for (const f of frenos) {
     const lista = frenosPorOrden.get(f.order_id) ?? [];
     const sku = f.sku || '(sin código)';
-    if (!lista.some((x) => x.sku === sku)) lista.push({ sku, estado: f.estado, etapa: f.etapa, etapaDesde: f.etapa_desde });
+    if (!lista.some((x) => x.sku === sku)) lista.push({ sku, estado: f.estado, estadoLoyal: f.estado_loyal ?? null, etapa: f.etapa, etapaDesde: f.etapa_desde });
     frenosPorOrden.set(f.order_id, lista);
   }
   const docs = (await env.DB.prepare('SELECT order_id, mime_type FROM documents ORDER BY created_at').all<{ order_id: string; mime_type: string }>()).results ?? [];
@@ -199,7 +199,7 @@ routes.get('/expo/ordenes/:id/vista', async (c) => {
     const env = c.env;
     const o = await env.DB.prepare('SELECT id, order_number, client, issued_at, received_at, status, origin, notes FROM orders WHERE id = ?').bind(id).first<any>();
     if (!o) throw new Error('NOT_FOUND');
-    const lineas = (await env.DB.prepare(`SELECT l.id, l.sku, l.description, l.quantity, l.unit, l.unit_price, l.currency, l.technical_status, l.client_sku, l.match_code, l.match_confidence, l.match_candidates, l.price_source,
+    const lineas = (await env.DB.prepare(`SELECT l.id, l.sku, l.description, l.quantity, l.unit, l.unit_price, l.currency, l.technical_status, l.loyal_state, l.client_sku, l.match_code, l.match_confidence, l.match_candidates, l.price_source,
         h.producto, h.cosecha FROM order_lines l LEFT JOIN historial_productos h ON h.codigo = l.sku WHERE l.order_id = ? ORDER BY l.sort_order`).bind(id).all<any>().catch(async () =>
       env.DB.prepare('SELECT id, sku, description, quantity, unit, unit_price, currency, technical_status FROM order_lines WHERE order_id = ? ORDER BY sort_order').bind(id).all<any>())).results ?? [];
     const datos = (await datosOrdenes(env)).find((d) => d.id === id);
@@ -229,7 +229,7 @@ routes.get('/expo/ordenes/:id/vista', async (c) => {
           : l.match_code && l.sku !== l.match_code ? 'a_confirmar' : !/^\d{2,5}-\d{2}-\d{3}$/.test(String(l.sku).trim()) ? 'sin_codigo' : 'ficha_sin_confirmar';
         return { id: l.id, productoOc: l.client_sku && l.client_sku !== l.sku ? `${l.description || l.client_sku}` : l.description || l.sku, codigoOc: l.client_sku ?? null, codigo: l.sku, sugerido: l.match_code ?? null,
           confianza: l.match_confidence ?? null, motivo: cand?.motivo ?? null, candidatos: cand?.candidatos ?? [], productoWorknet: l.producto ?? null, cosecha: l.cosecha ?? null,
-          cajas: Number(l.quantity), precio: l.unit_price, moneda: l.currency, origenPrecio: l.price_source ?? null, estado };
+          cajas: Number(l.quantity), precio: l.unit_price, moneda: l.currency, origenPrecio: l.price_source ?? null, estado, estadoLoyal: l.loyal_state ?? null };
       }),
     });
   } catch (e) { return fail(c, e); }

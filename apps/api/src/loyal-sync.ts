@@ -15,7 +15,7 @@ export async function synchronizeLoyal(env:Bindings) {
   for(const line of record.lines){
    const result=await checkLoyal(env,line.sku);
    if(result.status!=='approved')approved=false;
-   if(line.id)await store.patch('order_lines',line.id,{technical_status:result.status,technical_checked_at:new Date().toISOString()});
+   if(line.id)await store.patch('order_lines',line.id,{technical_status:result.status,technical_checked_at:new Date().toISOString(),loyal_state:result.source==='loyal-api'?(result.stage??(result.status==='missing'?'Sin ficha en Loyal':null)):null});
   }
   const wanted=approved?'review':'blocked';
   if(record.order.status!==wanted)await store.transition(record.order,wanted);

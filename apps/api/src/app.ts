@@ -165,7 +165,7 @@ app.post('/api/orders/:id/check-loyal',async c=>{try{
  can(c.get('actor'),'orders.write');const id=parseUuid.parse(c.req.param('id')),store=new Store(c.env);
  const record=await store.getOrder(id);if(!record)return c.json({error:'NOT_FOUND'},404);
  const results=[];
- for(const l of record.lines){const result=await checkLoyal(c.env,l.sku,false);results.push(result);if(l.id)await store.patch('order_lines',l.id,{technical_status:result.status,technical_checked_at:new Date().toISOString()});}
+ for(const l of record.lines){const result=await checkLoyal(c.env,l.sku,false);results.push(result);if(l.id)await store.patch('order_lines',l.id,{technical_status:result.status,technical_checked_at:new Date().toISOString(),loyal_state:result.source==='loyal-api'?(result.stage??(result.status==='missing'?'Sin ficha en Loyal':null)):null});}
  const target=results.length && results.every(r=>r.status==='approved'&&r.source==='loyal-api')?'review':'blocked';
  if(canTransition(record.order.status,target))await store.transition(record.order,target);
  await store.audit(c.get('actor').subject,'loyal.checked','order',id,{statuses:results.map(r=>({sku:r.sku,status:r.status}))});

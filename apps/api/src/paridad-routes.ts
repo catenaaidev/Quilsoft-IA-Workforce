@@ -6,6 +6,7 @@ import { cargarHistorial } from './worknet-draft';
 import { aplicarCoincidencias } from './coincidencias';
 import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
+import { loyalConfigurado } from './loyal';
 
 /**
  * Pantallas de resumen, fichas técnicas, rutinas, ahorro e impacto. Todo se calcula con datos
@@ -458,7 +459,7 @@ routes.get('/expo/rutinas', async (c) => {
     requirePermission(c.get('actor'), 'agents.read');
     const env = c.env;
     const fuente = fuenteCorreo(env), graph = fuente !== null;
-    const loyal = Boolean(env.LOYAL_LOOKUP_URL_TEMPLATE && env.LOYAL_READ_TOKEN && env.LOYAL_APPROVED_VALUE);
+    const loyal = loyalConfigurado(env);
     const [buzon, buzon24, proc, proc24, loyalUlt, imp] = await Promise.all([
       env.DB.prepare('SELECT started_at, result, error FROM mail_poll_runs ORDER BY started_at DESC LIMIT 1').first<any>().catch(() => null),
       env.DB.prepare(`SELECT COUNT(*) n, SUM(CASE WHEN result='error' THEN 1 ELSE 0 END) err FROM mail_poll_runs WHERE started_at >= ?`).bind(new Date(Date.now() - 86400000).toISOString()).first<any>().catch(() => null),

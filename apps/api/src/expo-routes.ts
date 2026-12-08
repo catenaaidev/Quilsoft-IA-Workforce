@@ -6,6 +6,7 @@ import { pollCorporateMailbox } from './graph';
 import { cargarHistorial, limpiarCacheHistorial, WORKNET_MAPPING_ID } from './worknet-draft';
 import { parseWorknetCsv, sha256Hex, WORKNET_HEADERS } from '@workforce/domain';
 import type { Bindings, AppVariables } from './types';
+import { loyalConfigurado } from './loyal';
 
 /**
  * EXPO AI Agent: estado operativo real, métricas del agente de OC, presupuestos de
@@ -21,7 +22,7 @@ const fail = (c: any, e: unknown) => {
 const graphConfigurado = (env: Bindings) => Boolean(env.GRAPH_TENANT_ID && env.GRAPH_CLIENT_ID && env.GRAPH_CLIENT_SECRET && env.GRAPH_MAILBOX);
 /** De dónde llegan los correos: Microsoft Graph (IT) o el lector de Outlook en una PC. */
 export const fuenteCorreo = (env: Bindings): 'graph' | 'outlook' | null => (graphConfigurado(env) ? 'graph' : (env.EXPO_INGEST_TOKEN?.trim().length ?? 0) >= 32 ? 'outlook' : null);
-const loyalConfigurado = (env: Bindings) => Boolean(env.LOYAL_LOOKUP_URL_TEMPLATE && env.LOYAL_READ_TOKEN && env.LOYAL_APPROVED_VALUE);
+
 
 async function ultimaConsulta(env: Bindings) {
   try {
@@ -55,7 +56,7 @@ routes.get('/expo/estado', async (c) => {
     const n = Object.fromEntries((porEstado.results ?? []).map((r) => [r.status, Number(r.n)]));
     const g = (k: string) => n[k] ?? 0;
     const correo = estadoCorreo(env, ultima);
-    const loyal = loyalConfigurado(env) ? { estado: 'configurado_sin_verificar', detalle: 'Configurado; se verifica en cada consulta real.' } : { estado: 'pendiente', detalle: 'Falta la API oficial de Loyal (IT / proveedor). Toda OC queda bloqueada.' };
+    const loyal = loyalConfigurado(env) ? { estado: 'configurado_sin_verificar', detalle: 'Configurado; se verifica en cada consulta real.' } : { estado: 'pendiente', detalle: 'Falta cargar el usuario técnico de Loyal QMS (o una API oficial). Toda OC queda bloqueada.' };
     const acciones: { prioridad: number; texto: string; enlace: string }[] = [];
     if (g('review')) acciones.push({ prioridad: 1, texto: `Revisar ${g('review')} OC con datos listos`, enlace: '/ordenes?estado=review' });
     if (g('approved')) acciones.push({ prioridad: 1, texto: `Generar el CSV de ${g('approved')} OC aprobadas`, enlace: '/ordenes?estado=approved' });

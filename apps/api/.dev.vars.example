@@ -13,6 +13,12 @@ DOC_PROCESSOR_URL=
 DOC_PROCESSOR_TOKEN=
 
 # Loyal: configurar SOLO después de obtener el contrato oficial, permisos de lectura y caso de prueba aprobado.
+# Loyal QMS (sin API oficial): usuario técnico SOLO LECTURA. En producción: wrangler secret put
+# LOYAL_QMS_URL=https://besa.loyal-solutions.com
+# LOYAL_QMS_USER=
+# LOYAL_QMS_PASSWORD=
+# LOYAL_QMS_COMPANY_ID=1
+# Alternativa: API oficial con token
 # LOYAL_LOOKUP_URL_TEMPLATE=https://loyal.example.invalid/api/products/{sku}/technical-sheet
 # LOYAL_READ_TOKEN=
 # LOYAL_APPROVED_VALUE=

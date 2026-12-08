@@ -1,6 +1,6 @@
 import { Store } from './store';
 import type { Bindings } from './types';
-import { costoEstimado, ErrorPresupuesto, extractedSchema, extraerConIA, extraerWorknetCsv, PROMPT_VERSION, type Consumo, type Extraccion } from './ai';
+import { costoEstimado, ErrorPresupuesto, extractedSchema, extraerConIA, extraerPedidoInterno, extraerWorknetCsv, PROMPT_VERSION, type Consumo, type Extraccion } from './ai';
 import { aplicarCoincidencias } from './coincidencias';
 import { borradorWorknet, textoCsvWorknet } from './worknet-draft';
 
@@ -81,7 +81,7 @@ export async function processDocument(env: Bindings, orderId: string, documentId
     else {
       content = await textoDelDocumento(env, doc, object);
       if (!content.trim()) throw new Error('No se pudo extraer texto. Revisión humana requerida');
-      extraida = extraerWorknetCsv(content);
+      extraida = extraerWorknetCsv(content) ?? extraerPedidoInterno(content);
       if (extraida) consumo = { modelo: null, nivel: 'deterministico', tokensEntrada: 0, tokensSalida: 0, estimado: false, motivoEscalamiento: null, intentos: 0 };
       else {
         const r = await extraerConIA(env, content);

@@ -14,6 +14,8 @@ import type { LoyalResult } from './loyal';
 const COMPLETA = 'comm.action.status.complete';
 const SESION_MS = 10 * 60 * 1000;
 const TIMEOUT_MS = 12000;
+/** Producto-cosecha y, opcionalmente, sufijo de cliente/variante: 5974-25-248, 341-26SC, 2853-25-407-A. */
+export const CODIGO_WORKNET = /^\d{1,6}-\d{2,4}[A-Za-z0-9-]{0,14}$/;
 
 type Sesion = { base: string; usuario: string; cookie: string; vence: number };
 let sesion: Sesion | null = null; // se reutiliza dentro del mismo isolate; nunca se persiste
@@ -85,6 +87,9 @@ export async function consultarQms(env: Bindings, sku: string): Promise<LoyalRes
   const base = baseSegura(env.LOYAL_QMS_URL || '');
   if (!base) return { sku, status: 'unknown', source: 'unconfigured', blockReason: 'URL de Loyal QMS inválida o no autorizada' };
   if (!sku.trim()) return { sku, status: 'unknown', source: 'unconfigured', blockReason: 'Línea sin código de producto' };
+  // Loyal usa el código Worknet (p. ej. 5974-25-248 o 341-26SC). Un código del cliente o una
+  // descripción daría "sin ficha" engañoso: primero hay que confirmar el código Worknet.
+  if (!CODIGO_WORKNET.test(sku.trim())) return { sku, status: 'unknown', source: 'unconfigured', blockReason: 'Falta confirmar el código Worknet de esta línea' };
   try {
     for (let intento = 0; intento < 2; intento++) {
       if (!sesion || sesion.base !== base || sesion.usuario !== env.LOYAL_QMS_USER || sesion.vence < Date.now() || intento > 0)

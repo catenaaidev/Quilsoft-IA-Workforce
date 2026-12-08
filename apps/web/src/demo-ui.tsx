@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight, Bot, CheckCircle2, Circle, ClipboardList, FileCheck2, LayoutDashboard, LayoutGrid, Layers, LoaderCircle, LogOut, Moon, PiggyBank, PlugZap,
   Search, Sun, TrendingUp, X, XCircle, Download, ExternalLink, Menu, Inbox, Database, ShieldCheck, Mail, FileSpreadsheet, KeyRound,
@@ -238,6 +238,34 @@ const estadoLinea: Record<string, [string, string]> = {
   a_confirmar: ['A confirmar', 'bg-sky-500/15 text-sky-500'], sin_codigo: ['Sin código', 'bg-rose-500/15 text-rose-500'], ficha_sin_confirmar: ['Ficha sin confirmar', 'bg-slate-500/15 text-slate-400'],
 };
 
+type ResultadoLoyal = { sku: string; status: string; stage?: string; blockReason?: string };
+const textoLoyal: Record<string, [string, string]> = {
+  approved: ['Aprobada', 'text-emerald-500'], pending: ['Pendiente', 'text-amber-500'], missing: ['Sin ficha', 'text-rose-500'],
+  rejected: ['Rechazada', 'text-rose-500'], unknown: ['Sin confirmar', 'text-slate-400'],
+};
+/** Consulta en Loyal QMS (solo lectura) las fichas de todas las líneas de la OC. */
+function ConsultarLoyal({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const m = useMutation({
+    mutationFn: () => api<{ results: ResultadoLoyal[] }>(`/orders/${id}/check-loyal`, { method: 'POST' }),
+    onSettled: () => { for (const k of [['vista', id], ['pasos', id], ['orders'], ['expo-ordenes-datos']]) qc.invalidateQueries({ queryKey: k }); },
+  });
+  const res = m.data?.results ?? [];
+  const cuenta = res.reduce<Record<string, number>>((a, r) => ({ ...a, [r.status]: (a[r.status] ?? 0) + 1 }), {});
+  return <div className="rounded-xl border border-slate-200 p-4 text-sm dark:border-[#1f2f3a]">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <span className={muted}>Fichas técnicas en Loyal QMS (solo lectura)</span>
+      <button className={accentBtn} disabled={m.isPending} onClick={() => m.mutate()}>{m.isPending ? <><LoaderCircle size={16} className="animate-spin" />Consultando…</> : <><FileCheck2 size={16} />Consultar Loyal</>}</button>
+    </div>
+    {m.isError && <p className="mt-3 text-rose-500">{String(m.error)}</p>}
+    {res.length > 0 && <div className="mt-3 space-y-1">
+      <p className={`font-semibold ${strong}`}>{Object.entries(cuenta).map(([k, n]) => `${n} ${(textoLoyal[k]?.[0] ?? k).toLowerCase()}`).join(' · ')}</p>
+      <ul className="space-y-0.5">{res.map((r, i) => { const [t, c] = textoLoyal[r.status] ?? [r.status, '']; return <li key={i} className="text-xs">
+        <span className="font-mono">{r.sku}</span> <span className={`font-semibold ${c}`}>{t}</span>{r.stage && r.status !== 'approved' ? <span className={muted}> · {r.stage}</span> : null}{r.blockReason && !r.stage ? <span className={muted}> · {r.blockReason}</span> : null}</li>; })}</ul>
+    </div>}
+  </div>;
+}
+
 function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
   const v = useQuery({ queryKey: ['vista', id], queryFn: () => api<Vista>(`/expo/ordenes/${id}/vista`), refetchInterval: 15000 });
   const p = useQuery({ queryKey: ['pasos', id], queryFn: () => api<{ pasos: Paso[] }>(`/expo/ordenes/${id}/pasos`), refetchInterval: 15000 });
@@ -256,6 +284,7 @@ function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
           {d.correo.adjuntos.length > 0 && <div><span className={muted}>Adjunto:</span> {d.correo.adjuntos.join(', ')}</div>}
           {d.correo.texto && <p className="mt-3 max-h-40 overflow-y-auto whitespace-pre-line border-t border-slate-200 pt-3 dark:border-[#1f2f3a]">{d.correo.texto}</p>}</div>}
         <ul className="space-y-1.5 text-sm">{(p.data?.pasos ?? []).map((x, i) => <li key={i} className="flex items-start gap-2">{icono(x.estado)}<span><span className={x.estado === 'en_curso' ? 'font-semibold text-amber-500' : ''}>{x.paso}</span> <span className={muted}>· {x.detalle}</span></span></li>)}</ul>
+        <ConsultarLoyal id={id} />
         <div>
           <h3 className={`mb-2 font-semibold ${strong}`}>Extracción</h3>
           <div className="overflow-x-auto"><table className="w-full text-sm">

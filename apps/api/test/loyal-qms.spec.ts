@@ -31,7 +31,7 @@ describe('Loyal QMS: sesión y consultas', () => {
   beforeEach(() => { _reiniciarSesionQms(); llamadas = []; });
   afterEach(() => vi.unstubAllGlobals());
 
-  const login = (ok = true) => new Response(null, { status: 302, headers: ok ? { location: BASE + '/', 'set-cookie': 'JSESSIONID=abc123; Path=/; Secure; HttpOnly' } : { location: BASE + '/login.jsp?error=1' } });
+  const login = (ok = true) => new Response(null, { status: 302, headers: ok ? { location: BASE + '/', 'set-cookie': 'JSESSIONID=abc123; Path=/; Secure; HttpOnly' } : { location: 'login.jsp?login_error=1', 'set-cookie': 'JSESSIONID=nueva; Path=/' } });
   const json = (b: unknown) => Response.json(b);
 
   it('inicia sesión una vez, reutiliza la cookie y solo lee', async () => {
@@ -62,8 +62,13 @@ describe('Loyal QMS: sesión y consultas', () => {
   });
 
   it('usuario o contraseña incorrectos, error de red o host privado: nunca aprueba', async () => {
-    vi.stubGlobal('fetch', async () => login(false));
-    expect(await checkLoyal(env, '900-25-100')).toMatchObject({ status: 'unknown', blockReason: 'No se pudo iniciar sesión en Loyal QMS' });
+    const intentos = vi.fn(async () => login(false));
+    vi.stubGlobal('fetch', intentos);
+    expect(await checkLoyal(env, '900-25-100')).toMatchObject({ status: 'unknown', blockReason: 'Loyal QMS rechazó el inicio de sesión (usuario o contraseña incorrectos)' });
+    // Pausa: las líneas siguientes no vuelven a intentar (evita bloquear el usuario en Loyal)
+    expect((await checkLoyal(env, '901-25-100')).blockReason).toContain('se reintenta más tarde');
+    expect((await checkLoyal(env, '902-25-100')).status).toBe('unknown');
+    expect(intentos).toHaveBeenCalledTimes(1);
     _reiniciarSesionQms();
     vi.stubGlobal('fetch', async () => { throw new Error('red caída'); });
     expect((await checkLoyal(env, '900-25-100')).status).toBe('unknown');

@@ -124,3 +124,28 @@ describe('Ahorro, ajustes y rutinas', () => {
     expect(new Date(r2.buzon.proxima).getTime()).toBeGreaterThan(Date.now());
   });
 });
+
+describe('Código Worknet elegido a mano: queda aprendido', () => {
+  it('se aplica a la línea, se guarda la equivalencia y el próximo pedido del cliente se completa solo', async () => {
+    const db = env.DB.raw;
+    const { aplicarCoincidencias } = await import('../src/coincidencias');
+    const nueva = (id: string) => {
+      db.prepare("INSERT INTO orders(id,order_number,client,status,origin,created_by,received_at) VALUES (?,?,?,'blocked','correo_importado','system',?)").run(id, 'OC-' + id.slice(-1), '987248EXP', new Date().toISOString());
+      const linea = crypto.randomUUID();
+      db.prepare("INSERT INTO order_lines(id,order_id,sku,description,quantity,unit,unit_price,currency,technical_status,sort_order) VALUES (?,?,'110120722','ALAMS ARG CABSV 750ML 12EA V25 CI',60,'cajas',NULL,'','unknown',0)").run(linea, id);
+      return linea;
+    };
+    const o1 = '22222222-0000-4000-8000-000000000001', l1 = nueva(o1);
+    expect((await send('POST', `/api/expo/ordenes/${o1}/lineas/${l1}/codigo`, { codigo: 'no-es-codigo' })).status).toBe(400);
+    const r = await send('POST', `/api/expo/ordenes/${o1}/lineas/${l1}/codigo`, { codigo: '5964-25-248' });
+    expect(r.status).toBe(200);
+    expect(db.prepare('SELECT sku, client_sku, technical_status FROM order_lines WHERE id = ?').get(l1)).toMatchObject({ sku: '5964-25-248', client_sku: '110120722', technical_status: 'unknown' });
+    expect(db.prepare('SELECT cliente, codigo_cliente, codigo_worknet FROM equivalencias_producto').all()).toEqual([{ cliente: '987248EXP', codigo_cliente: '110120722', codigo_worknet: '5964-25-248' }]);
+
+    const o2 = '22222222-0000-4000-8000-000000000002', l2 = nueva(o2);
+    await aplicarCoincidencias(env, o2);
+    const fila = db.prepare('SELECT sku, client_sku, match_confidence, match_candidates FROM order_lines WHERE id = ?').get(l2) as any;
+    expect(fila).toMatchObject({ sku: '5964-25-248', client_sku: '110120722', match_confidence: 1 });
+    expect(JSON.parse(fila.match_candidates).motivo).toContain('Aprendido');
+  });
+});

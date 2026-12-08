@@ -15,6 +15,15 @@ const CENTRAL_PORTAL = 'https://besa-identidad-central.besa-junin.workers.dev/';
 const usd = (n: number | null | undefined, m = 'US$') => (n === null || n === undefined ? '—' : `${m} ${Math.round(n).toLocaleString('es-AR')}`);
 const hora = (s?: string | null) => (s ? new Date(String(s).includes('T') ? s : String(s).replace(' ', 'T') + 'Z').toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '');
 const fechaHora = (s?: string | null) => (s ? new Date(String(s).includes('T') ? s : String(s).replace(' ', 'T') + 'Z').toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+const aFecha = (s: string) => new Date(String(s).includes('T') ? s : String(s).replace(' ', 'T') + 'Z');
+/** Tiempo transcurrido desde s, en texto corto ("2 d 4 h", "3 h 10 min", "5 min"). */
+const transcurrido = (s?: string | null) => {
+  if (!s) return '—';
+  const min = Math.max(0, Math.floor((Date.now() - aFecha(s).getTime()) / 60000));
+  if (Number.isNaN(min)) return '—';
+  const d = Math.floor(min / 1440), h = Math.floor((min % 1440) / 60);
+  return d ? `${d} d ${h} h` : h ? `${h} h ${min % 60} min` : `${min} min`;
+};
 const hoyTexto = () => new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
 
 // Clases comunes (tema claro y oscuro)
@@ -156,7 +165,18 @@ export function ResumenPage() {
 
 // ───────────────────────── Órdenes de compra (bandeja + panel lateral)
 type Orden = { id: string; orderNumber: string | null; client: string | null; status: OrderStatus; receivedAt?: string };
-type Dato = { id: string; formato: string; valor: number | null; moneda: string | null; mercado: string; lineas: number };
+type FichaQueFrena = { sku: string; estado: string; etapa: string | null; etapaDesde: string | null };
+type Dato = { id: string; formato: string; valor: number | null; moneda: string | null; mercado: string; lineas: number; statusSince?: string | null; frenadaPor?: FichaQueFrena[] };
+const estadoFicha: Record<string, string> = { pending: 'pendiente', rejected: 'rechazada', missing: 'sin ficha', unknown: 'sin confirmar' };
+const etapaFicha: Record<string, string> = { back_office: 'Back office', diseno: 'Diseño', legales: 'Legales', insumos: 'Insumos', aprobacion: 'Aprobación', completa: 'Completa' };
+function FrenadaPor({ fichas }: { fichas: FichaQueFrena[] }) {
+  if (!fichas.length) return <span className={muted}>—</span>;
+  const visibles = fichas.slice(0, 3);
+  return <div className="space-y-0.5">{visibles.map((f) => <div key={f.sku} className="whitespace-nowrap text-xs">
+    <span className="font-mono font-semibold">{f.sku}</span> <span className="text-amber-500">{estadoFicha[f.estado] ?? f.estado}</span>
+    {f.etapa && <span className={muted}> · {etapaFicha[f.etapa] ?? f.etapa}{f.etapaDesde ? ` hace ${transcurrido(f.etapaDesde)}` : ''}</span>}</div>)}
+    {fichas.length > visibles.length && <div className={`text-xs ${muted}`}>y {fichas.length - visibles.length} más</div>}</div>;
+}
 const etiquetaEstado: Record<string, [string, string]> = {
   received: ['Recibida', 'bg-slate-500/15 text-slate-500'], processing: ['Procesando', 'bg-sky-500/15 text-sky-500'], review: ['Procesada', 'bg-emerald-500/15 text-emerald-500'],
   blocked: ['Bloqueada', 'bg-amber-500/15 text-amber-500'], approved: ['Aprobada', 'bg-teal-500/15 text-teal-500'], csv_generated: ['CSV generado', 'bg-violet-500/15 text-violet-400'],
@@ -174,7 +194,9 @@ export function OrdenesPage() {
   const mapa = useMemo(() => new Map((datos.data ?? []).map((d) => [d.id, d])), [datos.data]);
   const todas = ordenes.data ?? [];
   const filtradas = todas.filter((o) => (tab === 'todas' || (tab === 'bloqueadas' ? o.status === 'blocked' : ['review', 'approved', 'csv_generated', 'completed'].includes(o.status)))
-    && (!q || [o.orderNumber, o.client, mapa.get(o.id)?.mercado].some((x) => x?.toLowerCase().includes(q.toLowerCase()))));
+    && (!q || [o.orderNumber, o.client, mapa.get(o.id)?.mercado, ...(mapa.get(o.id)?.frenadaPor ?? []).map((f) => f.sku)].some((x) => x?.toLowerCase().includes(q.toLowerCase()))));
+  // En "Bloqueadas", primero las que llevan más tiempo frenadas.
+  if (tab === 'bloqueadas') filtradas.sort((a, b) => (mapa.get(a.id)?.statusSince ?? '').localeCompare(mapa.get(b.id)?.statusSince ?? ''));
   const nBloq = todas.filter((o) => o.status === 'blocked').length, nProc = todas.filter((o) => ['review', 'approved', 'csv_generated', 'completed'].includes(o.status)).length;
   return <>
     <Titulo titulo="Órdenes de compra" sub={`${todas.length} recibidas · ${nProc} procesadas · ${nBloq} bloqueadas · llegan a exportorders@catenazapata.com`}
@@ -189,11 +211,14 @@ export function OrdenesPage() {
     </div>
     <div className={`${card} overflow-x-auto`}>
       <table className="w-full text-sm">
-        <thead><tr className={`text-left text-[11px] uppercase tracking-wider ${muted}`}>{['Orden', 'Importador', 'Mercado', 'Formato', 'Líneas', 'Valor', 'Estado', 'Hora'].map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead>
+        <thead><tr className={`text-left text-[11px] uppercase tracking-wider ${muted}`}>{['Orden', 'Importador', 'Mercado', 'Formato', 'Líneas', 'Valor', 'Estado', 'En este paso', 'Frenada por', 'Recibida'].map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead>
         <tbody>{filtradas.map((o) => { const d = mapa.get(o.id); return <tr key={o.id} onClick={() => setAbierta(o.id)} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50 dark:border-[#1c2b36] dark:hover:bg-[#142230]">
           <td className={`px-4 py-3 font-mono font-semibold ${strong}`}>{o.orderNumber || 'Sin número'}</td><td className="px-4 py-3">{o.client || <span className={muted}>Sin identificar</span>}</td>
           <td className="px-4 py-3">{d?.mercado ?? '—'}</td><td className="px-4 py-3">{d?.formato ?? '—'}</td><td className="px-4 py-3">{d?.lineas ?? '—'}</td>
-          <td className="px-4 py-3">{d?.valor === null || !d ? <span className={muted}>—</span> : usd(d.valor, d.moneda ?? 'US$')}</td><td className="px-4 py-3"><Estado s={o.status} /></td><td className={`px-4 py-3 ${muted}`}>{fechaHora(o.receivedAt)}</td></tr>; })}</tbody>
+          <td className="px-4 py-3">{d?.valor === null || !d ? <span className={muted}>—</span> : usd(d.valor, d.moneda ?? 'US$')}</td><td className="px-4 py-3"><Estado s={o.status} /></td>
+          <td className={`whitespace-nowrap px-4 py-3 ${o.status === 'blocked' ? 'font-semibold text-amber-500' : muted}`} title={d?.statusSince ? 'Desde ' + fechaHora(d.statusSince) : undefined}>{transcurrido(d?.statusSince)}</td>
+          <td className="px-4 py-3"><FrenadaPor fichas={d?.frenadaPor ?? []} /></td>
+          <td className={`whitespace-nowrap px-4 py-3 ${muted}`}>{fechaHora(o.receivedAt)}</td></tr>; })}</tbody>
       </table>
       {!filtradas.length && <p className={`p-10 text-center text-sm ${muted}`}>{ordenes.isLoading ? 'Cargando…' : 'No hay órdenes con este filtro. Importá un correo para empezar.'}</p>}
     </div>

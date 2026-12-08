@@ -48,6 +48,26 @@ describe('Resumen y bandeja con datos reales', () => {
     expect(p['Aprobación humana'].estado).toBe('pendiente');
     expect(p['Carga manual en Worknet'].detalle).toContain('nunca escribe en el ERP');
   });
+
+  it('OC bloqueada: qué ficha la frena (con etapa interna) y desde cuándo está en ese paso', async () => {
+    const db = env.DB.raw;
+    db.prepare("INSERT INTO fichas_seguimiento(id,sku,stage,created_by,stage_since) VALUES ('f1','285-24-407','diseno','system','2026-11-01 10:00:00')").run();
+    const { body } = await get('/api/expo/ordenes-datos');
+    const a = body.find((o: any) => o.id.endsWith('1')), b = body.find((o: any) => o.id.endsWith('2'));
+    expect(a.frenadaPor).toEqual([{ sku: '285-24-407', estado: 'missing', etapa: 'diseno', etapaDesde: '2026-11-01 10:00:00' }]);
+    expect(a.statusSince).toBeTruthy();
+    expect(b.frenadaPor).toEqual([]); // no bloqueada: no se listan fichas aunque tenga una sin confirmar
+  });
+
+  it('el reloj del paso se reinicia solo cuando cambia el estado', () => {
+    const db = env.DB.raw, id = '11111111-0000-4000-8000-000000000002';
+    const since = () => (db.prepare('SELECT status_since s FROM orders WHERE id = ?').get(id) as any).s;
+    db.prepare("UPDATE orders SET status_since = '2026-01-01 00:00:00' WHERE id = ?").run(id);
+    db.prepare("UPDATE orders SET status = 'review', notes = 'x' WHERE id = ?").run(id); // mismo estado
+    expect(since()).toBe('2026-01-01 00:00:00');
+    db.prepare("UPDATE orders SET status = 'approved' WHERE id = ?").run(id);
+    expect(since()).not.toBe('2026-01-01 00:00:00');
+  });
 });
 
 describe('Fichas técnicas (seguimiento interno)', () => {

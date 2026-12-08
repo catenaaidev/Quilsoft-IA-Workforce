@@ -3,6 +3,9 @@ import { Store } from './store';
 import { cargarHistorial } from './worknet-draft';
 import type { Bindings } from './types';
 
+/** Clave con la que se recuerda un producto del cliente: su código o texto, sin diferencias de mayúsculas ni espacios. */
+export const claveProducto = (s: string) => s.trim().toUpperCase().replace(/s+/g, ' ').slice(0, 200);
+
 /**
  * Traduce los productos de una OC a códigos Worknet con el histórico de pedidos, SIN IA.
  * - Cliente: por código Worknet, nombre extraído, remitente o asunto del correo.
@@ -39,6 +42,17 @@ export async function aplicarCoincidencias(env: Bindings, orderId: string): Prom
   // 2ª pasada: las líneas dudosas se comparan solo contra los códigos del cliente de la OC.
   const delCliente = sufijoOrden ? candidatos.filter((c) => c.sufijo === sufijoOrden) : candidatos;
   const resultados = lineas.map((l, i) => (primera[i].asignar || !sufijoOrden ? primera[i] : coincidirProducto(texto(l), delCliente)));
+  // Lo que una persona ya eligió en pedidos anteriores manda sobre la coincidencia automática.
+  const aprendidas = await equivalenciasAprendidas(env, o.client, lineas.map((l) => l.client_sku ?? l.sku));
+  for (const [i, l] of lineas.entries()) {
+    const codigo = aprendidas.get(claveProducto(l.client_sku ?? l.sku));
+    if (!codigo) continue;
+    resultados[i] = { ...resultados[i], asignar: true, codigo, confianza: 1, motivo: 'Aprendido: lo eligió una persona en un pedido anterior', candidatos: [] };
+    if (!candidatos.some((c) => c.codigo === codigo)) {
+      const h = await env.DB.prepare('SELECT codigo, sufijo, cosecha, producto, marca, variedad, ultimo_precio, moneda, veces, ultima_fecha, deposito FROM historial_productos WHERE codigo = ?').bind(codigo).first<ProductoHistorial>();
+      candidatos.push(h ?? ({ codigo, sufijo: codigo.split('-')[2] ?? '', cosecha: null, producto: codigo, marca: null, variedad: null, ultimo_precio: null, moneda: null, veces: 0, ultima_fecha: null, deposito: null } as unknown as ProductoHistorial));
+    }
+  }
   votos.clear();
   for (const [i, l] of lineas.entries()) {
     const original = l.client_sku ?? l.sku;
@@ -69,4 +83,24 @@ export async function aplicarCoincidencias(env: Bindings, orderId: string): Prom
   }
   await store.audit('system', 'order.products_matched', 'order', orderId, { lineas: lineas.length, asignadas, sufijos: usados, cliente });
   return { lineas: lineas.length, asignadas, sufijo: sufijoGanador, cliente };
+}
+
+/** Equivalencias aprendidas para estos productos: primero las del mismo cliente; si no, las de cualquier cliente cuando no hay dudas. */
+async function equivalenciasAprendidas(env: Bindings, cliente: string | null, productos: string[]): Promise<Map<string, string>> {
+  const claves = [...new Set(productos.map(claveProducto).filter(Boolean))];
+  const salida = new Map<string, string>();
+  if (!claves.length) return salida;
+  let filas: { cliente: string; codigo_cliente: string; codigo_worknet: string }[] = [];
+  try {
+    filas = (await env.DB.prepare(`SELECT cliente, codigo_cliente, codigo_worknet FROM equivalencias_producto WHERE codigo_cliente IN (${claves.map(() => '?').join(',')})`).bind(...claves).all<{ cliente: string; codigo_cliente: string; codigo_worknet: string }>()).results ?? [];
+  } catch { return salida; } // antes de la migración 0013
+  const c = (cliente ?? '').trim();
+  for (const k of claves) {
+    const de = filas.filter((f) => f.codigo_cliente === k);
+    const mismo = de.find((f) => f.cliente === c && c);
+    const distintos = new Set(de.map((f) => f.codigo_worknet));
+    if (mismo) salida.set(k, mismo.codigo_worknet);
+    else if (distintos.size === 1) salida.set(k, de[0].codigo_worknet);
+  }
+  return salida;
 }

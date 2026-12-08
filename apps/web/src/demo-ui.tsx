@@ -267,12 +267,36 @@ function ConsultarLoyal({ id }: { id: string }) {
   </div>;
 }
 
+/** Elegir o escribir el código Worknet de una línea; queda aprendido para el próximo pedido del cliente. */
+function ElegirCodigo({ orderId, lineId, candidatos }: { orderId: string; lineId: string; candidatos: { codigo: string; producto: string }[] }) {
+  const qc = useQueryClient();
+  const [otro, setOtro] = useState('');
+  const m = useMutation({
+    mutationFn: (codigo: string) => api<{ ok: boolean; aviso: string | null }>(`/expo/ordenes/${orderId}/lineas/${lineId}/codigo`, { method: 'POST', body: JSON.stringify({ codigo }) }),
+    onSuccess: () => { setOtro(''); for (const k of [['vista', orderId], ['pasos', orderId], ['orders'], ['expo-ordenes-datos'], ['csv-preview', orderId]]) qc.invalidateQueries({ queryKey: k }); },
+  });
+  return <div className="mt-2 space-y-1 font-sans">
+    {candidatos.slice(0, 3).map((x) => <button key={x.codigo} type="button" disabled={m.isPending} onClick={() => m.mutate(x.codigo)}
+      className="block w-full rounded-lg border border-sky-500/40 px-2 py-1 text-left text-[11px] hover:bg-sky-500/10 disabled:opacity-50">
+      <span className="font-mono font-semibold">{x.codigo}</span> <span className={muted}>{x.producto}</span></button>)}
+    <form className="flex gap-1" onSubmit={(e) => { e.preventDefault(); if (otro.trim()) m.mutate(otro.trim()); }}>
+      <input value={otro} onChange={(e) => setOtro(e.target.value)} placeholder="Otro código Worknet" aria-label="Código Worknet"
+        className="w-32 rounded-lg border border-slate-300 bg-transparent px-2 py-1 font-mono text-[11px] dark:border-[#2a3b47]" />
+      <button type="submit" disabled={m.isPending || !otro.trim()} className="rounded-lg bg-sky-600 px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-50">Usar</button>
+    </form>
+    {m.isError && <p className="text-[11px] text-rose-500">{String((m.error as Error)?.message ?? m.error)}</p>}
+    {m.data?.aviso && <p className="text-[11px] text-amber-500">{m.data.aviso}</p>}
+  </div>;
+}
+
 function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
   const v = useQuery({ queryKey: ['vista', id], queryFn: () => api<Vista>(`/expo/ordenes/${id}/vista`), refetchInterval: 15000 });
   const p = useQuery({ queryKey: ['pasos', id], queryFn: () => api<{ pasos: Paso[] }>(`/expo/ordenes/${id}/pasos`), refetchInterval: 15000 });
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [onClose]);
   const icono = (e: Paso['estado']) => e === 'hecho' ? <CheckCircle2 size={16} className="text-emerald-500" /> : e === 'error' ? <XCircle size={16} className="text-rose-500" /> : e === 'en_curso' ? <LoaderCircle size={16} className="text-amber-500" /> : <Circle size={16} className="text-slate-400" />;
   const d = v.data;
+  const editable = !!d && !['approved', 'csv_generated', 'completed'].includes(d.orden.status);
+  const sinCodigo = d ? d.lineas.filter((l) => l.estado === 'a_confirmar' || l.estado === 'sin_codigo').length : 0;
   return <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true">
     <div className="absolute inset-0 bg-black/50" onClick={onClose} />
     <div className="relative h-full w-full max-w-3xl overflow-y-auto bg-white p-6 shadow-2xl dark:bg-[#0f1a22]">
@@ -288,12 +312,17 @@ function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
         <ConsultarLoyal id={id} />
         <div>
           <h3 className={`mb-2 font-semibold ${strong}`}>Extracción</h3>
+          {sinCodigo > 0 && <p className="mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-600 dark:text-amber-400">
+            {sinCodigo === 1 ? 'Una línea no tiene' : `${sinCodigo} líneas no tienen`} código Worknet seguro: elegí la opción correcta o escribí el código. Queda aprendido y en el próximo pedido de este cliente se completa solo.</p>}
           <div className="overflow-x-auto"><table className="w-full text-sm">
             <thead><tr className={`text-left text-[11px] uppercase tracking-wider ${muted}`}>{['Producto en la OC', 'Código Worknet', 'Conf.', 'Cosecha', 'Cajas', 'Precio', 'Estado'].map((h) => <th key={h} className="px-2 py-2 font-semibold">{h}</th>)}</tr></thead>
             <tbody>{d.lineas.map((l) => { const [t, c] = estadoLinea[l.estado] ?? [l.estado, '']; const conf = l.confianza === null ? null : Math.round(l.confianza * 100); return <tr key={l.id} className="border-t border-slate-100 align-top dark:border-[#1c2b36]">
               <td className="px-2 py-2.5"><div className={`font-semibold ${strong}`}>{l.productoOc}</div>{l.codigoOc && l.codigoOc !== l.codigo && <div className={`text-xs ${muted}`}>código del cliente: {l.codigoOc}</div>}</td>
               <td className="px-2 py-2.5 font-mono text-xs">{/^\d{2,5}-\d{2}-\d{3}$/.test(l.codigo) ? l.codigo : l.sugerido ? <span title={l.motivo ?? ''}>{l.sugerido}?</span> : '—'}{l.productoWorknet && <div className={`font-sans ${muted}`}>{l.productoWorknet}</div>}
-                {l.estado === 'a_confirmar' && l.candidatos.length > 1 && <div className={`font-sans text-[11px] ${muted}`}>o {l.candidatos.slice(1, 3).map((x) => x.codigo).join(', ')}</div>}</td>
+                {(l.estado === 'a_confirmar' || l.estado === 'sin_codigo') && (editable
+                  ? <ElegirCodigo orderId={id} lineId={l.id} candidatos={l.candidatos} />
+                  : l.candidatos.length > 1 && <div className={`font-sans text-[11px] ${muted}`}>o {l.candidatos.slice(1, 3).map((x) => x.codigo).join(', ')}</div>)}
+                {l.motivo?.startsWith('Aprendido') && <div className="font-sans text-[11px] text-emerald-500">aprendido de un pedido anterior</div>}</td>
               <td className="px-2 py-2.5">{conf === null ? <span className={muted}>—</span> : <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${conf >= 80 ? 'bg-emerald-500/15 text-emerald-500' : conf >= 50 ? 'bg-amber-500/15 text-amber-500' : 'bg-rose-500/15 text-rose-500'}`}>{conf}%</span>}</td>
               <td className="px-2 py-2.5">{l.cosecha ?? '—'}</td><td className="px-2 py-2.5">{l.cajas}</td>
               <td className="px-2 py-2.5 whitespace-nowrap">{l.precio === null ? <span className={muted}>—</span> : `${l.moneda ?? ''} ${l.precio}`}{l.origenPrecio === 'historial' && <div className={`text-[11px] ${muted}`}>del histórico</div>}</td>

@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { requirePermission } from './auth';
 import { Store } from './store';
 import { cargarHistorial } from './worknet-draft';
-import { aplicarCoincidencias } from './coincidencias';
+import { aplicarCoincidencias, claveProducto } from './coincidencias';
+import { CODIGO_WORKNET as CODIGO_WORKNET_ESTRICTO } from './loyal-qms';
 import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
 import { loyalConfigurado } from './loyal';
@@ -253,6 +254,48 @@ routes.post('/expo/ordenes/:id/recalcular-codigos', async (c) => {
  * Corrección manual de una celda del borrador Worknet (fila -1 = toda la OC). Código, cajas y precio
  * se corrigen en la línea de la OC; el resto (depósito, incoterm, contenedor, % desc., observaciones…) acá.
  */
+/**
+ * Una persona elige (o escribe) el código Worknet de una línea. Se aplica a la línea y queda
+ * aprendido para los próximos pedidos de ese cliente (equivalencias_producto).
+ */
+routes.post('/expo/ordenes/:id/lineas/:lineId/codigo', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'orders.write');
+    const id = z.string().uuid().parse(c.req.param('id')), lineId = z.string().uuid().parse(c.req.param('lineId'));
+    const p = z.object({ codigo: z.string().trim().toUpperCase().regex(CODIGO_WORKNET_ESTRICTO) }).safeParse(await c.req.json().catch(() => null));
+    if (!p.success) return c.json({ error: 'Código Worknet inválido (ej.: 5964-25-248)' }, 400);
+    const { codigo } = p.data;
+    const o = await c.env.DB.prepare('SELECT status, client FROM orders WHERE id = ?').bind(id).first<{ status: string; client: string | null }>();
+    if (!o) throw new Error('NOT_FOUND');
+    if (['approved', 'csv_generated', 'completed'].includes(o.status)) return c.json({ error: 'La OC ya fue aprobada: el código no se puede cambiar' }, 409);
+    const l = await c.env.DB.prepare('SELECT sku, description, client_sku, unit_price FROM order_lines WHERE id = ? AND order_id = ?').bind(lineId, id)
+      .first<{ sku: string; description: string; client_sku: string | null; unit_price: number | null }>();
+    if (!l) throw new Error('NOT_FOUND');
+    const h = await c.env.DB.prepare('SELECT producto, ultimo_precio, moneda FROM historial_productos WHERE codigo = ?').bind(codigo)
+      .first<{ producto: string; ultimo_precio: number | null; moneda: string | null }>().catch(() => null);
+    const cat = h ? null : await c.env.DB.prepare('SELECT description FROM worknet_product_catalog WHERE code = ?').bind(codigo).first<{ description: string }>().catch(() => null);
+    const original = l.client_sku ?? l.sku;
+    const actor = c.get('actor').subject;
+    const cambios: Record<string, unknown> = {
+      client_sku: original, sku: codigo, match_code: codigo, match_confidence: 1, technical_status: 'unknown', loyal_state: null,
+      match_candidates: JSON.stringify({ motivo: 'Elegido por una persona (queda aprendido para este cliente)', candidatos: [] }),
+    };
+    if (h?.ultimo_precio != null) { cambios.unit_price = h.ultimo_precio; cambios.currency = h.moneda ?? 'USD'; cambios.price_source = 'historial'; }
+    const keys = Object.keys(cambios);
+    await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE order_lines SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => cambios[k] as any), lineId),
+      c.env.DB.prepare('UPDATE orders SET updated_at = ? WHERE id = ?').bind(new Date().toISOString(), id),
+      c.env.DB.prepare(`INSERT INTO equivalencias_producto(cliente,codigo_cliente,codigo_worknet,descripcion,actor) VALUES (?,?,?,?,?)
+        ON CONFLICT(cliente,codigo_cliente) DO UPDATE SET codigo_worknet=excluded.codigo_worknet, descripcion=excluded.descripcion, actor=excluded.actor,
+        veces=CASE WHEN equivalencias_producto.codigo_worknet=excluded.codigo_worknet THEN equivalencias_producto.veces+1 ELSE 1 END, actualizado=CURRENT_TIMESTAMP`)
+        .bind((o.client ?? '').trim(), claveProducto(original), codigo, (l.description || '').slice(0, 200), actor),
+    ]);
+    await new Store(c.env).audit(actor, 'order.line_code_chosen', 'order', id, { lineId, codigoCliente: original, codigo, anterior: l.sku });
+    return c.json({ ok: true, codigo, producto: h?.producto ?? cat?.description ?? null,
+      aviso: h || cat ? null : 'El código no figura en el catálogo ni en el histórico: verificalo antes de aprobar' });
+  } catch (e) { return fail(c, e); }
+});
+
 routes.put('/expo/ordenes/:id/borrador', async (c) => {
   try {
     requirePermission(c.get('actor'), 'orders.write');

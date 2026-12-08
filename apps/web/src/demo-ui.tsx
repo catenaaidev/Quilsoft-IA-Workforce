@@ -165,7 +165,7 @@ export function ResumenPage() {
 
 // ───────────────────────── Órdenes de compra (bandeja + panel lateral)
 type Orden = { id: string; orderNumber: string | null; client: string | null; status: OrderStatus; receivedAt?: string };
-type FichaQueFrena = { sku: string; estado: string; etapa: string | null; etapaDesde: string | null };
+type FichaQueFrena = { sku: string; estado: string; estadoLoyal?: string | null; etapa: string | null; etapaDesde: string | null };
 type Dato = { id: string; formato: string; valor: number | null; moneda: string | null; mercado: string; lineas: number; statusSince?: string | null; frenadaPor?: FichaQueFrena[] };
 const estadoFicha: Record<string, string> = { pending: 'pendiente', rejected: 'rechazada', missing: 'sin ficha', unknown: 'sin confirmar' };
 const etapaFicha: Record<string, string> = { back_office: 'Back office', diseno: 'Diseño', legales: 'Legales', insumos: 'Insumos', aprobacion: 'Aprobación', completa: 'Completa' };
@@ -174,6 +174,7 @@ function FrenadaPor({ fichas }: { fichas: FichaQueFrena[] }) {
   const visibles = fichas.slice(0, 3);
   return <div className="space-y-0.5">{visibles.map((f) => <div key={f.sku} className="whitespace-nowrap text-xs">
     <span className="font-mono font-semibold">{f.sku}</span> <span className="text-amber-500">{estadoFicha[f.estado] ?? f.estado}</span>
+    {f.estadoLoyal && <span className="text-sky-500"> · Loyal: {f.estadoLoyal}</span>}
     {f.etapa && <span className={muted}> · {etapaFicha[f.etapa] ?? f.etapa}{f.etapaDesde ? ` hace ${transcurrido(f.etapaDesde)}` : ''}</span>}</div>)}
     {fichas.length > visibles.length && <div className={`text-xs ${muted}`}>y {fichas.length - visibles.length} más</div>}</div>;
 }
@@ -230,7 +231,7 @@ type Vista = {
   orden: { id: string; order_number: string | null; client: string | null; received_at: string; status: string; mercado: string; formato: string; valor: number | null; moneda: string | null };
   correo: { de: string | null; asunto: string | null; fecha: string | null; adjuntos: string[]; texto: string } | null;
   total: number;
-  lineas: { id: string; productoOc: string; codigoOc: string | null; codigo: string; sugerido: string | null; confianza: number | null; motivo: string | null; candidatos: { codigo: string; producto: string }[]; productoWorknet: string | null; cosecha: string | null; cajas: number; precio: number | null; moneda: string | null; origenPrecio: string | null; estado: string }[];
+  lineas: { id: string; productoOc: string; codigoOc: string | null; codigo: string; sugerido: string | null; confianza: number | null; motivo: string | null; candidatos: { codigo: string; producto: string }[]; productoWorknet: string | null; cosecha: string | null; cajas: number; precio: number | null; moneda: string | null; origenPrecio: string | null; estado: string; estadoLoyal?: string | null }[];
 };
 type Paso = { paso: string; estado: 'hecho' | 'en_curso' | 'pendiente' | 'error'; detalle: string };
 const estadoLinea: Record<string, [string, string]> = {
@@ -296,7 +297,7 @@ function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
               <td className="px-2 py-2.5">{conf === null ? <span className={muted}>—</span> : <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${conf >= 80 ? 'bg-emerald-500/15 text-emerald-500' : conf >= 50 ? 'bg-amber-500/15 text-amber-500' : 'bg-rose-500/15 text-rose-500'}`}>{conf}%</span>}</td>
               <td className="px-2 py-2.5">{l.cosecha ?? '—'}</td><td className="px-2 py-2.5">{l.cajas}</td>
               <td className="px-2 py-2.5 whitespace-nowrap">{l.precio === null ? <span className={muted}>—</span> : `${l.moneda ?? ''} ${l.precio}`}{l.origenPrecio === 'historial' && <div className={`text-[11px] ${muted}`}>del histórico</div>}</td>
-              <td className="px-2 py-2.5"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${c}`}>{t}</span></td></tr>; })}</tbody>
+              <td className="px-2 py-2.5"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${c}`}>{t}</span>{l.estadoLoyal && <div className={`mt-1 whitespace-nowrap text-xs ${muted}`}>Loyal: {l.estadoLoyal}</div>}</td></tr>; })}</tbody>
           </table></div>
           {!d.lineas.length && <p className={`text-sm ${muted}`}>Todavía no se extrajeron líneas (el documento se está leyendo).</p>}
           <div className="mt-3 flex justify-between border-t border-slate-200 pt-3 text-sm font-semibold dark:border-[#1f2f3a]"><span>Total</span><span>{usd(d.total, d.orden.moneda ?? 'US$')}</span></div>

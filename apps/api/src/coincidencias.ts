@@ -48,7 +48,7 @@ export async function aplicarCoincidencias(env: Bindings, orderId: string): Prom
     if (r.asignar && elegido) {
       asignadas++;
       votos.set(elegido.sufijo, (votos.get(elegido.sufijo) ?? 0) + 1);
-      if (l.sku !== elegido.codigo) { cambios.sku = elegido.codigo; cambios.technical_status = 'unknown'; }
+      if (l.sku !== elegido.codigo) { cambios.sku = elegido.codigo; cambios.technical_status = 'unknown'; cambios.loyal_state = null; }
       // Precio: del histórico de pedidos (allocations), como indica Comercial. El de la OC queda guardado para comparar.
       if (elegido.ultimo_precio !== null) { cambios.unit_price = elegido.ultimo_precio; cambios.currency = elegido.moneda ?? (l.currency || 'USD'); cambios.price_source = 'historial'; }
       else cambios.price_source = l.unit_price === null || l.unit_price <= 0 ? null : 'oc';

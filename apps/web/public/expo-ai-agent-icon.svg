@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="EXPO AI Agent">
+  <defs>
+    <linearGradient id="fondo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2dd4bf"/>
+      <stop offset="1" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#fondo)"/>
+  <!-- antena -->
+  <rect x="30" y="14" width="4" height="8" rx="2" fill="#ffffff"/>
+  <circle cx="32" cy="13" r="4" fill="#ffffff"/>
+  <!-- orejas -->
+  <rect x="8" y="30" width="5" height="11" rx="2.5" fill="#ffffff"/>
+  <rect x="51" y="30" width="5" height="11" rx="2.5" fill="#ffffff"/>
+  <!-- cabeza -->
+  <rect x="14" y="21" width="36" height="29" rx="9" fill="#ffffff"/>
+  <!-- ojos -->
+  <rect x="22" y="30" width="7" height="11" rx="3.5" fill="#0f766e"/>
+  <rect x="35" y="30" width="7" height="11" rx="3.5" fill="#0f766e"/>
+</svg>

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { validateOrder, generateCsv, sha256Hex, canTransition, matchesFileSignature } from '@workforce/domain';
 import { authenticate, requirePermission, centralRequest, APP_SESSION_COOKIE, sessionTokenFromCookie } from './auth';
 import { Store } from './store';
-import { checkLoyal } from './loyal';
+import { checkLoyal, loyalConfigurado } from './loyal';
 import { buildDraftCsv } from './csv-draft';
 import { borradorWorknet, textoCsvWorknet, WORKNET_MAPPING_ID } from './worknet-draft';
 import expoRoutes, { fuenteCorreo } from './expo-routes';
@@ -351,7 +351,7 @@ app.get('/api/integrations',async c=>{
  let ultima:any=null;try{ultima=await c.env.DB.prepare('SELECT started_at,finished_at,result,error FROM mail_poll_runs ORDER BY started_at DESC LIMIT 1').first();}catch{}
  const fuente=fuenteCorreo(c.env);const minutos=ultima?(Date.now()-new Date(ultima.finished_at||ultima.started_at).getTime())/60000:Infinity;
  const graph=!fuente?'pending':ultima&&ultima.result==='ok'&&minutos>10?'stale':!ultima?'configured_not_verified':ultima.result==='ok'?'connected':'error';
- return c.json({graph,graphSource:fuente,graphLastCheck:ultima,loyal:c.env.LOYAL_LOOKUP_URL_TEMPLATE&&c.env.LOYAL_READ_TOKEN&&c.env.LOYAL_APPROVED_VALUE?'configured_not_verified':'pending_official_api',erp:'manual_csv_upload_only',sso:c.env.IDENTITY?'configured_not_verified':'pending',documentProcessor:c.env.DOC_PROCESSOR_URL?'configured_not_verified':'optional',csvMapping:'worknet 22 columnas: ver detalle abajo'});
+ return c.json({graph,graphSource:fuente,graphLastCheck:ultima,loyal:loyalConfigurado(c.env)?'configured_not_verified':'pending_official_api',erp:'manual_csv_upload_only',sso:c.env.IDENTITY?'configured_not_verified':'pending',documentProcessor:c.env.DOC_PROCESSOR_URL?'configured_not_verified':'optional',csvMapping:'worknet 22 columnas: ver detalle abajo'});
 });
 import priceListRoutes from './price-list-routes';
 app.route('/api',priceListRoutes);

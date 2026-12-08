@@ -1,9 +1,9 @@
 import type { Bindings } from './types';
-import { checkLoyal } from './loyal';
+import { checkLoyal, loyalConfigurado } from './loyal';
 import { Store } from './store';
 /** Periodic revalidation. Restricted to unfinished orders; errors always fail closed. */
 export async function synchronizeLoyal(env:Bindings) {
- if(!env.LOYAL_LOOKUP_URL_TEMPLATE||!env.LOYAL_READ_TOKEN||!env.LOYAL_APPROVED_VALUE)return {configured:false,checked:0};
+ if(!loyalConfigurado(env))return {configured:false,checked:0};
  const store=new Store(env);
  const orders=await env.DB.prepare("SELECT id,status FROM orders WHERE status IN ('review','blocked') ORDER BY updated_at ASC LIMIT 100").all<{id:string;status:string}>();
  let checked=0;

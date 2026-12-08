@@ -12,6 +12,8 @@ export type Bindings = {
   LOYAL_READ_TOKEN?:string;
   /** Valor EXACTO que el proveedor identifica como ficha aprobada (no asumir equivalencias). */
   LOYAL_APPROVED_VALUE?:string;
+  /** Loyal QMS (sin API oficial): URL base HTTPS, usuario técnico de solo lectura y su contraseña (secretos). */
+  LOYAL_QMS_URL?:string; LOYAL_QMS_USER?:string; LOYAL_QMS_PASSWORD?:string; LOYAL_QMS_COMPANY_ID?:string;
   IDENTITY: Fetcher; // service binding to BESA central SSO
   AI: { run: (model:string, input:unknown)=>Promise<unknown>; toMarkdown: (files:any)=>Promise<any> };
   DOCS: R2Bucket; JOBS: Queue<{ orderId: string; documentId: string; runId?: string }>;

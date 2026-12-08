@@ -69,7 +69,8 @@
   },
   "vars": {
     "APP_ENV": "production",
-    "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "LOYAL_QMS_URL": "https://besa.loyal-solutions.com"
   },
   "d1_databases": [
     {

@@ -1,6 +1,9 @@
 import type { Bindings } from './types';
 import type { TechnicalStatus } from '@workforce/domain';
+import { consultarQms, qmsConfigurado } from './loyal-qms';
 export type LoyalResult={sku:string,status:TechnicalStatus,stage?:string,updatedAt?:string,blockReason?:string,source:'unconfigured'|'synthetic'|'loyal-api'};
+/** Loyal configurado: Loyal QMS (usuario técnico) o una API oficial con token. */
+export const loyalConfigurado=(env:Bindings)=>qmsConfigurado(env)||Boolean(env.LOYAL_LOOKUP_URL_TEMPLATE&&env.LOYAL_READ_TOKEN&&env.LOYAL_APPROVED_VALUE);
 /** Read-only, fail-closed integration contract. Every production approval requires real evidence. */
 export async function checkLoyal(env:Bindings,sku:string,localSynthetic=false):Promise<LoyalResult> {
  if(env.APP_ENV==='development'&&localSynthetic){
@@ -8,6 +11,7 @@ export async function checkLoyal(env:Bindings,sku:string,localSynthetic=false):P
   const status=fixtures[sku]||'unknown';
   return {sku,status,source:'synthetic',stage:'Fixture local',blockReason:status==='approved'?undefined:'No está aprobado en la fixture'};
  }
+ if(qmsConfigurado(env))return consultarQms(env,sku);
  const template=env.LOYAL_LOOKUP_URL_TEMPLATE, token=env.LOYAL_READ_TOKEN, approved=env.LOYAL_APPROVED_VALUE;
  if(!template||!token||!approved)return {sku,status:'unknown',source:'unconfigured',blockReason:'API de Loyal pendiente de autorización y configuración'};
  // Template must be a concrete official HTTPS URL with exactly one code placeholder.

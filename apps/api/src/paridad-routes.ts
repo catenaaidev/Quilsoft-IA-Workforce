@@ -65,12 +65,28 @@ const etiquetaFormato = (mime: string | null) => {
   return 'Otro';
 };
 
-type FilaOrden = { id: string; status: string; client: string | null; origin: string; formato: string; valor: number | null; moneda: string | null; mercado: string; lineas: number };
+/** Ficha que frena una OC bloqueada: estado en la OC y, si se sigue internamente, etapa y desde cuándo. */
+type FichaQueFrena = { sku: string; estado: string; etapa: string | null; etapaDesde: string | null };
+type FilaOrden = { id: string; status: string; client: string | null; origin: string; formato: string; valor: number | null; moneda: string | null; mercado: string; lineas: number;
+  statusSince: string | null; frenadaPor: FichaQueFrena[] };
 
 /** Formato del documento, valor total, moneda y mercado de cada OC (para bandeja y resumen). */
 export async function datosOrdenes(env: Bindings): Promise<FilaOrden[]> {
-  const ordenes = (await env.DB.prepare('SELECT id, status, client, origin FROM orders ORDER BY received_at DESC LIMIT 1000').all<{ id: string; status: string; client: string | null; origin: string }>()).results ?? [];
+  const ordenes = (await env.DB.prepare('SELECT id, status, client, origin, COALESCE(status_since, updated_at, received_at) status_since FROM orders ORDER BY received_at DESC LIMIT 1000')
+    .all<{ id: string; status: string; client: string | null; origin: string; status_since: string | null }>()).results ?? [];
   if (!ordenes.length) return [];
+  // Solo para OC bloqueadas: qué códigos no tienen ficha aprobada (uno por código, en el orden de la OC).
+  const frenos = (await env.DB.prepare(`SELECT l.order_id, l.sku, l.technical_status estado, f.stage etapa, f.stage_since etapa_desde
+      FROM order_lines l JOIN orders o ON o.id = l.order_id LEFT JOIN fichas_seguimiento f ON f.sku = l.sku
+      WHERE o.status = 'blocked' AND l.technical_status <> 'approved' ORDER BY l.order_id, l.sort_order`)
+    .all<{ order_id: string; sku: string; estado: string; etapa: string | null; etapa_desde: string | null }>()).results ?? [];
+  const frenosPorOrden = new Map<string, FichaQueFrena[]>();
+  for (const f of frenos) {
+    const lista = frenosPorOrden.get(f.order_id) ?? [];
+    const sku = f.sku || '(sin código)';
+    if (!lista.some((x) => x.sku === sku)) lista.push({ sku, estado: f.estado, etapa: f.etapa, etapaDesde: f.etapa_desde });
+    frenosPorOrden.set(f.order_id, lista);
+  }
   const docs = (await env.DB.prepare('SELECT order_id, mime_type FROM documents ORDER BY created_at').all<{ order_id: string; mime_type: string }>()).results ?? [];
   const lineas = (await env.DB.prepare(`SELECT order_id, COUNT(*) n, SUM(CASE WHEN unit_price IS NOT NULL THEN quantity * unit_price END) valor,
       MAX(currency) moneda, MIN(sku) sku FROM order_lines GROUP BY order_id`).all<{ order_id: string; n: number; valor: number | null; moneda: string | null; sku: string | null }>()).results ?? [];
@@ -99,7 +115,8 @@ export async function datosOrdenes(env: Bindings): Promise<FilaOrden[]> {
   return ordenes.map((o) => {
     const l = lin.get(o.id);
     const mercado = (o.client && mercadosPorNombre.get(o.client.toLowerCase())) || mercadosPorLista.get(o.id) || mercadoPorCodigoCliente(o.client) || (l?.sku && mercadoSku.get(l.sku)) || 'Sin identificar';
-    return { id: o.id, status: o.status, client: o.client, origin: o.origin, formato: etiquetaFormato(docPorOrden.get(o.id) ?? null), valor: l?.valor != null ? Math.round(l.valor * 100) / 100 : null, moneda: l?.moneda ?? null, mercado, lineas: Number(l?.n ?? 0) };
+    return { id: o.id, status: o.status, client: o.client, origin: o.origin, formato: etiquetaFormato(docPorOrden.get(o.id) ?? null), valor: l?.valor != null ? Math.round(l.valor * 100) / 100 : null, moneda: l?.moneda ?? null, mercado, lineas: Number(l?.n ?? 0),
+      statusSince: o.status_since, frenadaPor: frenosPorOrden.get(o.id) ?? [] };
   });
 }
 

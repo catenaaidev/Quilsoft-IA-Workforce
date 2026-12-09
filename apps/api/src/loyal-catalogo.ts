@@ -10,7 +10,8 @@ import { Store } from './store';
  * de cada ejecución; el cron de la noche lo continúa minuto a minuto hasta terminar.
  */
 export const TERMINO_CATALOGO = '20';
-const POR_PAGINA = 200;
+/** Loyal no pagina (siempre devuelve la página 1) pero respeta el tamaño: se pide todo en una sola consulta. */
+const POR_PAGINA = 10000;
 /** Forma de pedir páginas a Loyal (ver VARIANTES_PAGINA en loyal-qms.ts). [SUPUESTO] hasta confirmarla en producción. */
 const VARIANTE_PAGINA = 0;
 const CODIGO_FICHA = /^(\d{1,6})-(\d{2})-(\d{3})(?![\d])/;
@@ -59,7 +60,9 @@ export async function sincronizarCatalogoLoyal(env: Bindings, opciones: { forzar
     if (i > 0 && firma === firmaAnterior) { error = 'Loyal devolvió la misma página dos veces (paginado no reconocido)'; terminado = true; break; }
     firmaAnterior = firma;
     const nuevas = fichasDeProducto(r.filas);
-    if (nuevas.length) await env.DB.batch(nuevas.map((f) => env.DB.prepare(
+    // Si Loyal entregó menos de lo que dice tener, se guarda lo recibido y queda el aviso.
+    if (typeof r.total === 'number' && r.devueltas < r.total) error = `Loyal entregó ${r.devueltas} de ${r.total} resultados`;
+    for (let k = 0; k < nuevas.length; k += 100) await env.DB.batch(nuevas.slice(k, k + 100).map((f) => env.DB.prepare(
       `INSERT INTO catalogo_loyal(codigo, titulo, sufijo_cliente, estado, cumplida, actualizado) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(codigo) DO UPDATE SET titulo = excluded.titulo, sufijo_cliente = excluded.sufijo_cliente, estado = excluded.estado, cumplida = excluded.cumplida, actualizado = excluded.actualizado`,
     ).bind(f.codigo, f.titulo, f.sufijo, f.estado, f.cumplida ? 1 : 0, new Date().toISOString())));
@@ -69,7 +72,7 @@ export async function sincronizarCatalogoLoyal(env: Bindings, opciones: { forzar
   const fin = terminado ? new Date().toISOString() : null;
   await env.DB.prepare('UPDATE catalogo_loyal_corridas SET paginas = ?, fichas = ?, fin = ?, error = ? WHERE id = ?').bind(paginas, fichas, fin, error, corrida!.id).run();
   if (terminado) await new Store(env).audit(opciones.actor ?? 'system', 'loyal.catalog_synced', 'loyal', corrida!.id, { paginas, fichas });
-  return { ok: !error, corrida: { ...corrida!, paginas, fichas, fin, error }, terminado, motivo: error ?? undefined };
+  return { ok: terminado || !error, corrida: { ...corrida!, paginas, fichas, fin, error }, terminado, motivo: error ?? undefined };
 }
 
 /** Fichas del catálogo de un cliente (por el sufijo del código Worknet, p. ej. 248), para ofrecer candidatos. */

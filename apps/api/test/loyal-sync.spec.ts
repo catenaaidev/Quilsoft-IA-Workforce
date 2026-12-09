@@ -78,28 +78,31 @@ describe('Catálogo de fichas de Loyal', () => {
     ])).toEqual([{ codigo: '5974-25-248', titulo: 'Alamos Chardonnay 2025 - Gallo Canada', sufijo: '248', estado: 'Cumplida', cumplida: true }]);
   });
 
-  it('si Loyal devuelve siempre la misma página, corta y avisa (no da vueltas en falso)', async () => {
+  it('pide todo en una sola consulta (Loyal no pagina) y queda disponible por cliente', async () => {
     const env = crearEnv(LOYAL);
-    loyalFalso(() => ({ total: 6250, results: Array.from({ length: 200 }, (_, i) => accion(`${1000 + i}-25-248`, 'Cumplida', CUMPLIDA)) }));
-    const r = await sincronizarCatalogoLoyal(env, { forzar: true, maxPaginas: 6 }) as any;
-    expect(r).toMatchObject({ terminado: true, corrida: { paginas: 1, fichas: 200 } });
-    expect(r.corrida.error).toContain('misma página');
-  });
-
-  it('se recorre por tramos hasta terminar y queda disponible por cliente', async () => {
-    const env = crearEnv(LOYAL);
-    // 3 páginas de 200: dos llenas y una corta.
-    loyalFalso((_t, start) => ({ total: 450, results: start >= 400
-      ? [accion('5966-25-248', 'Cumplida', CUMPLIDA, 'Alamos Malbec 2025 - Gallo Canada')]
-      : Array.from({ length: 200 }, (_, i) => (i === 0 ? accion(`${5000 + start}-25-407`, 'Acción Inmediata', 'x', 'Catena Malbec 2025 - Winebow') : { code: `T-${start}-${i}`, viewEngineCode: `T-${start}-${i}`, abstractFormName: 'Tarea', state: 'x', status_i18n: 'x', title: 't' })) }));
-    const a = await sincronizarCatalogoLoyal(env, { forzar: true, maxPaginas: 2 }) as any;
-    expect(a).toMatchObject({ ok: true, terminado: false, corrida: { paginas: 2, fichas: 2 } });
-    const b = await sincronizarCatalogoLoyal(env, { maxPaginas: 2 }) as any;
-    expect(b).toMatchObject({ ok: true, terminado: true, corrida: { paginas: 3, fichas: 3 } });
+    const todas = [
+      accion('5966-25-248', 'Cumplida', CUMPLIDA, 'Alamos Malbec 2025 - Gallo Canada'),
+      accion('5200-25-407', 'Acción Inmediata', 'x', 'Catena Malbec 2025 - Winebow'),
+      ...Array.from({ length: 300 }, (_, i) => ({ code: `T-${i}`, viewEngineCode: `T-${i}`, abstractFormName: 'Tarea', state: 'x', status_i18n: 'x', title: 't' })),
+    ];
+    const pedidos: number[] = [];
+    // Igual que Loyal real: ignora "start", respeta el tamaño.
+    loyalFalso((_t, _start, length) => { pedidos.push(length); return { total: todas.length, results: todas.slice(0, length) }; });
+    const r = await sincronizarCatalogoLoyal(env, { forzar: true }) as any;
+    expect(r).toMatchObject({ ok: true, terminado: true, corrida: { paginas: 1, fichas: 2, error: null } });
+    expect(pedidos).toEqual([10000]);
     expect((await fichasDelCliente(env, '248')).map((f) => [f.codigo, f.titulo, f.cumplida])).toEqual([['5966-25-248', 'Alamos Malbec 2025 - Gallo Canada', true]]);
     // Recién terminado: sin "forzar" no vuelve a recorrer.
     expect(await sincronizarCatalogoLoyal(env, {}) as any).toMatchObject({ terminado: true });
     const resumen = await (await app.request('/api/expo/loyal/catalogo', { headers: COOKIE }, env)).json() as any;
-    expect(resumen).toMatchObject({ total: 3, cumplidas: 1, clientes: 2 });
+    expect(resumen).toMatchObject({ total: 2, cumplidas: 1, clientes: 2 });
+  });
+
+  it('si Loyal entrega menos de lo que dice tener, guarda lo recibido y deja el aviso', async () => {
+    const env = crearEnv(LOYAL);
+    loyalFalso(() => ({ total: 6250, results: [accion('5966-25-248', 'Cumplida', CUMPLIDA)] }));
+    const r = await sincronizarCatalogoLoyal(env, { forzar: true }) as any;
+    expect(r).toMatchObject({ ok: true, terminado: true, corrida: { fichas: 1 } });
+    expect(r.corrida.error).toBe('Loyal entregó 1 de 6250 resultados');
   });
 });

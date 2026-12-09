@@ -42,30 +42,44 @@ export async function synchronizeLoyal(env: Bindings, actor = 'system', origen: 
   } catch { /* antes de la migración de fichas: se consulta línea por línea */ }
   const pendientes = [...skus];
   if (pendientes.length) await consultar(pendientes.shift()!);
-  for (let i = 0; i < pendientes.length; i += 6) await Promise.all(pendientes.slice(i, i + 6).map((s) => consultar(s)));
+  for (let i = 0; i < pendientes.length; i += 10) await Promise.all(pendientes.slice(i, i + 10).map((s) => consultar(s)));
 
-  const orders = await env.DB.prepare("SELECT id, status FROM orders WHERE status IN ('review','blocked') ORDER BY updated_at ASC LIMIT 100").all<{ id: string; status: string }>();
-  for (const row of orders.results || []) {
-    const record = await store.getOrder(row.id);
-    if (!record || !record.lines.length) continue;
+  // Todas las líneas de las OC abiertas en una sola lectura; las actualizaciones van en tandas (no una por una).
+  const orders = (await env.DB.prepare("SELECT id, status FROM orders WHERE status IN ('review','blocked') ORDER BY updated_at ASC LIMIT 100").all<{ id: string; status: string }>()).results ?? [];
+  const lineasPorOrden = new Map<string, { id: string; sku: string }[]>();
+  if (orders.length) for (const l of (await env.DB.prepare(`SELECT id, order_id, sku FROM order_lines WHERE order_id IN (${orders.map(() => '?').join(',')})`).bind(...orders.map((o) => o.id)).all<{ id: string; order_id: string; sku: string }>()).results ?? [])
+    lineasPorOrden.set(l.order_id, [...(lineasPorOrden.get(l.order_id) ?? []), l]);
+  const updates: D1PreparedStatement[] = [];
+  const cambios: { id: string; aprobada: boolean }[] = [];
+  for (const row of orders) {
+    const lineas = lineasPorOrden.get(row.id) ?? [];
+    if (!lineas.length) continue;
     let approved = true;
-    for (const line of record.lines) {
+    for (const line of lineas) {
       const result = await consultar(line.sku);
       if (result.status !== 'approved') approved = false;
-      if (line.id) await store.patch('order_lines', line.id, { technical_status: result.status, technical_checked_at: ahora(), loyal_state: etapaLoyal(result) });
+      updates.push(env.DB.prepare('UPDATE order_lines SET technical_status = ?, technical_checked_at = ?, loyal_state = ? WHERE id = ?').bind(result.status, ahora(), etapaLoyal(result), line.id));
     }
-    const wanted = approved ? 'review' : 'blocked';
+    if (row.status !== (approved ? 'review' : 'blocked')) cambios.push({ id: row.id, aprobada: approved });
+    res.checked++;
+  }
+  for (let i = 0; i < updates.length; i += 100) await env.DB.batch(updates.slice(i, i + 100));
+  for (const { id, aprobada } of cambios) {
+    const record = await store.getOrder(id);
+    if (!record) continue;
+    const wanted = aprobada ? 'review' : 'blocked';
+    const approved = aprobada, row = { id };
     if (record.order.status !== wanted && await store.transition(record.order, wanted)) {
       (approved ? res.desbloqueadas : res.bloqueadas).push(record.order.orderNumber || record.order.id);
       // Solo se audita lo que cambia (antes se registraba cada revisión y llenaba la actividad).
       await store.audit(actor, approved ? 'loyal.order_unblocked' : 'loyal.order_blocked', 'order', row.id, { origen, source: 'read-only' });
     }
-    res.checked++;
   }
 
   // Fichas del tablero: estado de Loyal y paso automático a "Completa" cuando está "Cumplida".
   try {
     const fichas = (await env.DB.prepare("SELECT id, sku, stage FROM fichas_seguimiento WHERE stage <> 'completa' LIMIT 300").all<{ id: string; sku: string; stage: string }>()).results ?? [];
+    const todas: D1PreparedStatement[] = [];
     for (const f of fichas) {
       const r = await consultar(f.sku);
       const stmts = [env.DB.prepare('UPDATE fichas_seguimiento SET loyal_state = ?, loyal_checked_at = ? WHERE id = ?').bind(etapaLoyal(r), ahora(), f.id)];
@@ -74,8 +88,9 @@ export async function synchronizeLoyal(env: Bindings, actor = 'system', origen: 
         stmts.push(env.DB.prepare("UPDATE fichas_seguimiento SET stage = 'completa', stage_since = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(f.id));
         res.fichasCumplidas.push(f.sku);
       }
-      await env.DB.batch(stmts);
+      todas.push(...stmts);
     }
+    for (let i = 0; i < todas.length; i += 100) await env.DB.batch(todas.slice(i, i + 100));
   } catch { /* antes de la migración 0016 */ }
 
   res.consultadas = cache.size;

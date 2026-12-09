@@ -4,7 +4,7 @@ import { cargarHistorial } from './worknet-draft';
 import type { Bindings } from './types';
 
 /** Clave con la que se recuerda un producto del cliente: su código o texto, sin diferencias de mayúsculas ni espacios. */
-export const claveProducto = (s: string) => s.trim().toUpperCase().replace(/s+/g, ' ').slice(0, 200);
+export const claveProducto = (s: string) => s.trim().toUpperCase().replace(/\s+/g, ' ').slice(0, 200);
 
 /**
  * Traduce los productos de una OC a códigos Worknet con el histórico de pedidos, SIN IA.

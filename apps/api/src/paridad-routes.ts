@@ -4,7 +4,7 @@ import { requirePermission } from './auth';
 import { Store } from './store';
 import { borradorWorknet, cargarHistorial } from './worknet-draft';
 import { aplicarCoincidencias, claveProducto } from './coincidencias';
-import { CODIGO_WORKNET as CODIGO_WORKNET_ESTRICTO } from './loyal-qms';
+import { CODIGO_WORKNET as CODIGO_WORKNET_ESTRICTO, explorarCatalogoQms } from './loyal-qms';
 import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
 import { loyalConfigurado } from './loyal';
@@ -127,6 +127,18 @@ export async function datosOrdenes(env: Bindings): Promise<FilaOrden[]> {
 
 routes.get('/expo/ordenes-datos', async (c) => {
   try { requirePermission(c.get('actor'), 'orders.read'); return c.json(await datosOrdenes(c.env)); } catch (e) { return fail(c, e); }
+});
+
+// ───────────────────────── Exploración de Loyal como catálogo (SOLO LECTURA, solo administradores)
+routes.get('/expo/loyal/explorar', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'loyal.explore'); // solo admin ('*')
+    const q = z.object({ q: z.string().trim().min(1).max(60), start: z.coerce.number().int().min(0).max(100000).default(0), length: z.coerce.number().int().min(1).max(200).default(50) })
+      .parse({ q: c.req.query('q'), start: c.req.query('start') ?? undefined, length: c.req.query('length') ?? undefined });
+    const r = await explorarCatalogoQms(c.env, q.q, q.start, q.length);
+    await new Store(c.env).audit(c.get('actor').subject, 'loyal.explored', 'loyal', q.q, { start: q.start, length: q.length, ok: r.ok });
+    return c.json(r);
+  } catch (e) { return fail(c, e); }
 });
 
 // ───────────────────────── "Mis clientes": cada usuario se asigna los mercados que atiende (preferencia de vista, no permiso)

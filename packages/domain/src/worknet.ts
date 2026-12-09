@@ -220,6 +220,7 @@ export interface DraftInput {
   lines: {
     sku: string; quantity: number | null; unitPrice: number | null; product: ProductProfile | null;
     /** depósito sugerido para el producto */ deposit?: string | null;
+    /** depósito que indica la OC para la línea (77 Vista Flores / 15 Junín): manda sobre todo lo demás */ ocDeposit?: string | null;
     /** botellas por caja según la descripción Worknet (6, 12…) */ bottlesPerBox?: number | null;
     /** cajas por pallet indicadas en la OC */ boxesPerPallet?: number | null;
     /** origen del precio: de la OC o del histórico de pedidos (allocations) */ priceOrigin?: 'oc' | 'historial' | null;
@@ -272,12 +273,14 @@ export function buildWorknetDraft(input: DraftInput): WorknetDraft {
     // Cajas por pallet: de la OC; si no, del historial (producto y cliente, cliente, producto); si no, regla 6 → 140 / 12 → 70.
     const [cxp, cxpOrigin] = cxpDe(l);
     const [depCli, depCliOrigen] = delCliente('deposit');
-    const deposit = depSufijo ?? l.deposit ?? depCli;
-    const depOrigin: Origen = depSufijo ? 'regla' : l.deposit ? 'historial' : depCliOrigen;
+    const deposit = l.ocDeposit || depSufijo || l.deposit || depCli;
+    const depOrigin: Origen = l.ocDeposit ? 'oc' : depSufijo ? 'regla' : l.deposit ? 'historial' : depCliOrigen;
     const ocInco = input.incoterm?.trim().toUpperCase() || null;
     // Pallets de la línea (pueden ser fraccionarios cuando se mezclan cajas de 6 y de 12 en un pallet).
     const pallets = l.quantity !== null && l.quantity > 0 && cxp ? Math.round((l.quantity / cxp) * 10) / 10 : null;
-    const lista = input.priceListCode || c?.priceListCode || null;
+    // Lista sin ceros a la izquierda ("043" → "43"), como en los CSV hechos a mano.
+    const listaCruda = (input.priceListCode || c?.priceListCode || '').trim();
+    const lista = /^\d+$/.test(listaCruda) ? String(Number(listaCruda)) : listaCruda || null;
     const celdas: [string | null, Origen][] = [
       [input.orderNumber?.trim() || null, 'oc'], [pi, 'oc'], [po, 'oc'], [req, reqOrigin],
       [c?.clientCode || null, 'historial'], delCliente('destination'), delCliente('conditionCode'),

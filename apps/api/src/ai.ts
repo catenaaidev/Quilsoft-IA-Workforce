@@ -32,6 +32,8 @@ export const extractedSchema = z.object({
     unitPrice: z.number().nullable(),
     currency: z.string().nullable(),
     sourceText: z.string().nullable().optional(),
+    /** Depósito indicado en la OC: 77 (Vista Flores) o 15 (Junín). */
+    deposit: z.string().nullable().optional(),
   })).max(300),
 });
 export type Extraccion = z.infer<typeof extractedSchema>;
@@ -106,10 +108,14 @@ export function extraerPedidoInterno(texto: string): Extraccion | null {
   const obs = /OBSERVACIONES\s*:\s*([\s\S]*?)\n-{10,}/.exec(texto)?.[1].split('\n').map((l) => l.trim()).filter(Boolean).join(' ') ?? '';
   const moneda = campo('MONEDA');
   const lineas: Extraccion['lines'] = [];
-  const re = /^\s*(\d+)\s+(\d{1,6}-\d{2,4}[A-Za-z0-9-]*)\s+(.+?)\s+\d+\s+[\d.]+\s+([\d.]+)\s+([\d.]+)\s+[\d.]+\s+[\d.]+\s*$/;
+  // CANTIDAD CODIGO DESCRIPCION DEP %Desc PR-Unit-Bruto PR-Unit-Neto TOTAL-BRUTO TOTAL-NETO.
+  // Al CSV Worknet va el precio BRUTO (el descuento va en "% Desc."), igual que en los CSV hechos a mano.
+  const re = /^\s*(\d+)\s+(\d{1,6}-\d{2,4}[A-Za-z0-9-]*)\s+(.+?)\s+(\d+)\s+[\d.]+\s+([\d.]+)\s+[\d.]+\s+[\d.]+\s+[\d.]+\s*$/;
   for (const l of texto.split(/\r?\n/)) {
     const m = re.exec(l);
-    if (m) lineas.push({ sku: m[2], description: m[3].trim(), quantity: Number(m[1]), unit: 'cajas', unitPrice: Number(m[5]), currency: moneda && /DOLAR/i.test(moneda) ? 'USD' : moneda, sourceText: l.trim().slice(0, 120) });
+    // DEP: 77 = Vista Flores, 15 = Junín (cualquier otro valor no se usa).
+    if (m) lineas.push({ sku: m[2], description: m[3].trim(), quantity: Number(m[1]), unit: 'cajas', unitPrice: Number(m[5]), currency: moneda && /DOLAR/i.test(moneda) ? 'USD' : moneda,
+      deposit: ['77', '15'].includes(m[4]) ? m[4] : null, sourceText: l.trim().slice(0, 120) });
   }
   if (!lineas.length) return null;
   return {

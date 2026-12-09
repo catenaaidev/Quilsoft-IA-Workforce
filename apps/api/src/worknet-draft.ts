@@ -78,8 +78,8 @@ export async function borradorWorknet(env: Bindings, orderId: string): Promise<B
   const o = await env.DB.prepare('SELECT id, order_number, client, issued_at, received_at, notes FROM orders WHERE id = ?').bind(orderId)
     .first<{ id: string; order_number: string | null; client: string | null; issued_at: string | null; received_at: string | null; notes: string | null }>();
   if (!o) return null;
-  let lineas: { sku: string; quantity: number; unit_price: number | null; price_source?: string | null }[];
-  try { lineas = (await env.DB.prepare('SELECT sku, quantity, unit_price, price_source FROM order_lines WHERE order_id = ? ORDER BY sort_order').bind(orderId).all<any>()).results ?? []; }
+  let lineas: { sku: string; quantity: number; unit_price: number | null; price_source?: string | null; deposit?: string | null }[];
+  try { lineas = (await env.DB.prepare('SELECT sku, quantity, unit_price, price_source, deposit FROM order_lines WHERE order_id = ? ORDER BY sort_order').bind(orderId).all<any>()).results ?? []; }
   catch { lineas = (await env.DB.prepare('SELECT sku, quantity, unit_price FROM order_lines WHERE order_id = ? ORDER BY sort_order').bind(orderId).all<any>()).results ?? []; }
   // Datos del producto en el histórico de pedidos (allocations): botellas por caja (para la regla de pallets).
   const productos = new Map<string, { deposito: string | null; producto: string }>();
@@ -112,7 +112,7 @@ export async function borradorWorknet(env: Bindings, orderId: string): Promise<B
       const p = productos.get(l.sku.trim());
       const botellas = p ? Number(formatoDe(p.producto)) || null : null;
       return { sku: l.sku, quantity: l.quantity > 0 ? Number(l.quantity) : null, unitPrice: l.unit_price === null ? null : Number(l.unit_price), product: h.products.get(l.sku.trim()) ?? null,
-        deposit: p?.deposito ?? null, bottlesPerBox: botellas, priceOrigin: l.price_source === 'historial' ? 'historial' as const : 'oc' as const };
+        deposit: p?.deposito ?? null, ocDeposit: l.deposit === '77' || l.deposit === '15' ? l.deposit : null, bottlesPerBox: botellas, priceOrigin: l.price_source === 'historial' ? 'historial' as const : 'oc' as const };
     }),
   });
   return { draft, cliente, errores: validateWorknetRows(draft.rows), historial: { fuentes: h.sources, filas: h.rows } };

@@ -6,6 +6,7 @@ import { api } from './api';
 import { Empty, Loading, Notice, PageHeader } from './components';
 import { EditorDrawer } from './editor-drawer';
 import { Etiqueta, ImportarCorreo } from './expo-panels';
+import { useEsAdmin } from './rol';
 
 const usd = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `US$ ${Math.round(n).toLocaleString('es-AR')}`);
 const fecha = (s: string | null | undefined) => (s ? new Date(String(s).includes('T') || String(s).endsWith('Z') ? s : String(s).replace(' ', 'T') + 'Z').toLocaleString('es-AR') : '—');
@@ -223,6 +224,7 @@ type Ajuste = { key: string; label: string; min: number; max: number; value: num
 type Ahorro = { configurado: boolean; supuestos: { minutosPorOc: number | null; valorHoraUsd: number | null }; ocProcesadas: number; horasLiberadas: number | null; ahorroUsd: number | null; porMes: { mes: string; oc: number; horas: number | null }[]; nota: string };
 export function AhorroPage() {
   const qc = useQueryClient();
+  const esAdmin = useEsAdmin();
   const a = useQuery({ queryKey: ['ahorro'], queryFn: () => api<Ahorro>('/expo/ahorro') });
   const aj = useQuery({ queryKey: ['ajustes'], queryFn: () => api<Ajuste[]>('/expo/ajustes') });
   const [editando, setEditando] = useState<Ajuste | null>(null), [valor, setValor] = useState('');
@@ -241,7 +243,7 @@ export function AhorroPage() {
         <section className="panel p-5"><h2 className="mb-3 font-bold">Por mes</h2>
           {d.porMes.length ? <table className="w-full text-sm"><thead><tr><th className="th">Mes</th><th className="th">OC</th><th className="th">Horas</th></tr></thead><tbody>{d.porMes.map((m) => <tr key={m.mes}><td className="td">{m.mes}</td><td className="td">{m.oc}</td><td className="td">{m.horas ?? '—'}</td></tr>)}</tbody></table> : <p className="text-sm text-slate-500">Todavía no hay OC procesadas.</p>}</section>
         <section className="panel p-5"><h2 className="mb-3 font-bold">Supuestos (administradores)</h2>
-          <ul className="divide-y text-sm">{(aj.data ?? []).map((x) => <li key={x.key} className="flex items-center justify-between py-2"><span>{x.label}: <strong>{x.value ?? 'sin cargar'}</strong></span><button className="font-semibold text-brand-600" onClick={() => { setEditando(x); setValor(x.value === null ? '' : String(x.value)); }}>Editar</button></li>)}</ul>
+          <ul className="divide-y text-sm">{(aj.data ?? []).map((x) => <li key={x.key} className="flex items-center justify-between py-2"><span>{x.label}: <strong>{x.value ?? 'sin cargar'}</strong></span>{esAdmin && <button className="font-semibold text-brand-600" onClick={() => { setEditando(x); setValor(x.value === null ? '' : String(x.value)); }}>Editar</button>}</li>)}</ul>
           <p className="mt-3 text-xs text-slate-500">{d.nota}</p></section>
       </div>
     </>}

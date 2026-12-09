@@ -6,7 +6,9 @@ const rolePermissions: Record<Role, string[]> = {
   admin:['*'],
   supervisor:['orders.read','orders.write','orders.approve','orders.csv','documents.read','agents.read','audit.read'],
   process_owner:['orders.read','orders.write','orders.approve','orders.csv','documents.read','agents.read'],
-  operator:['orders.read','orders.write','documents.read','agents.read'],
+  // Usuarios comunes de comercio exterior: cierran sus OC de punta a punta (aprobar, generar el CSV y marcar la
+  // carga en Worknet). Configuración, historiales, agentes y auditoría quedan para administradores.
+  operator:['orders.read','orders.write','orders.approve','orders.csv','documents.read','agents.read'],
   viewer:['orders.read','documents.read','agents.read'],
   auditor:['orders.read','documents.read','agents.read','audit.read']
 };

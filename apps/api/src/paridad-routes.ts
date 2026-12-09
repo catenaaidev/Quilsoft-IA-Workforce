@@ -4,6 +4,7 @@ import { requirePermission } from './auth';
 import { Store } from './store';
 import { borradorWorknet, cargarHistorial } from './worknet-draft';
 import { aplicarCoincidencias, claveProducto } from './coincidencias';
+import { clienteAprendido, guardarClienteAprendido } from './cliente-aprendido';
 import { CODIGO_WORKNET as CODIGO_WORKNET_ESTRICTO, explorarCatalogoQms } from './loyal-qms';
 import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
@@ -207,7 +208,7 @@ const textoAccion: Record<string, string> = {
   'email.archive_pending': 'Correo original sin archivar', 'order.created': 'OC registrada', 'order.corrected': 'OC corregida', 'order.price_list_selected': 'Lista de precios confirmada',
   'erp.masters_imported': 'Maestros del ERP importados', 'agent.created': 'Agente creado', 'agent.updated': 'Agente modificado', 'agent.instructions_versioned': 'Instrucciones del agente actualizadas',
   'agent.smoke_test': 'Prueba de IA', 'catalog.created': 'Producto agregado al maestro', 'catalog.updated': 'Producto del maestro modificado', 'price_list.created': 'Lista de precios creada',
-  'price_list.updated': 'Lista de precios modificada', 'csv.worknet_format_validated': 'Formato Worknet validado', 'graph.manual_poll': 'Consulta manual del buzón', 'csv.draft_edited': 'Borrador CSV corregido', 'user.clients_updated': 'Clientes asignados actualizados', 'allocations.imported': 'Histórico de allocations actualizado', 'order.products_matched': 'Productos traducidos a códigos Worknet', 'order.products_rematched': 'Códigos recalculados con el histórico', 'order.products_match_failed': 'No se pudieron traducir los productos',
+  'price_list.updated': 'Lista de precios modificada', 'order.client_chosen': 'Cliente de la OC elegido por una persona', 'csv.worknet_format_validated': 'Formato Worknet validado', 'graph.manual_poll': 'Consulta manual del buzón', 'csv.draft_edited': 'Borrador CSV corregido', 'user.clients_updated': 'Clientes asignados actualizados', 'allocations.imported': 'Histórico de allocations actualizado', 'order.products_matched': 'Productos traducidos a códigos Worknet', 'order.products_rematched': 'Códigos recalculados con el histórico', 'order.products_match_failed': 'No se pudieron traducir los productos',
 };
 const esDolar = (m?: string | null) => !m || /^(USD|US\$|U\$S|DOLAR(ES)?)$/i.test(m.trim());
 routes.get('/expo/resumen', async (c) => {
@@ -278,6 +279,7 @@ routes.get('/expo/ordenes/:id/vista', async (c) => {
     return c.json({
       orden: { ...o, mercado: datos?.mercado ?? 'Sin identificar', formato: datos?.formato ?? '—', valor: datos?.valor ?? null, moneda: datos?.moneda ?? null },
       correo, documentos: docs, total: Math.round(total * 100) / 100,
+      clienteElegido: await clienteAprendido(env, id),
       lineas: lineas.map((l: any) => {
         let cand: any = null; try { cand = l.match_candidates ? JSON.parse(l.match_candidates) : null; } catch { cand = null; }
         const estado = l.technical_status === 'approved' ? 'lista' : l.technical_status === 'rejected' ? 'ficha_rechazada' : l.technical_status === 'missing' ? 'falta_ficha'
@@ -287,6 +289,34 @@ routes.get('/expo/ordenes/:id/vista', async (c) => {
           cajas: Number(l.quantity), precio: l.unit_price, moneda: l.currency, origenPrecio: l.price_source ?? null, estado, estadoLoyal: l.loyal_state ?? null };
       }),
     });
+  } catch (e) { return fail(c, e); }
+});
+
+/** Clientes de Catena conocidos (del histórico), para elegir "¿De qué cliente es esta OC?". */
+routes.get('/expo/clientes-conocidos', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'orders.read');
+    const r = await c.env.DB.prepare('SELECT cliente, sufijo, MAX(veces) veces FROM historial_clientes WHERE sufijo IS NOT NULL GROUP BY sufijo, cliente ORDER BY veces DESC').all<{ cliente: string; sufijo: string; veces: number }>();
+    return c.json((r.results ?? []).map((x) => ({ cliente: x.cliente, sufijo: x.sufijo })));
+  } catch (e) { return fail(c, e); }
+});
+
+/** Una persona dice de qué cliente es la OC: queda aprendido (nombre/remitente) y se recalculan los códigos. */
+routes.post('/expo/ordenes/:id/cliente', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'orders.write');
+    const id = z.string().uuid().parse(c.req.param('id'));
+    const { sufijo } = z.object({ sufijo: z.string().regex(/^\d{3}$/) }).parse(await c.req.json());
+    const o = await c.env.DB.prepare('SELECT status FROM orders WHERE id = ?').bind(id).first<{ status: string }>();
+    if (!o) throw new Error('NOT_FOUND');
+    if (['approved', 'csv_generated', 'completed'].includes(o.status)) return c.json({ error: 'La OC ya fue aprobada: no se cambia el cliente' }, 409);
+    const cli = await c.env.DB.prepare('SELECT cliente FROM historial_clientes WHERE sufijo = ? ORDER BY veces DESC LIMIT 1').bind(sufijo).first<{ cliente: string }>();
+    if (!cli) return c.json({ error: 'Ese cliente no está en el histórico' }, 400);
+    const actor = c.get('actor').subject;
+    const claves = await guardarClienteAprendido(c.env, id, sufijo, cli.cliente, actor);
+    const r = await aplicarCoincidencias(c.env, id);
+    await new Store(c.env).audit(actor, 'order.client_chosen', 'order', id, { ...r, sufijo, cliente: cli.cliente, claves });
+    return c.json({ ...r, cliente: cli.cliente, sufijo });
   } catch (e) { return fail(c, e); }
 });
 

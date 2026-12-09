@@ -105,13 +105,15 @@ export const VARIANTES_PAGINA = [
   { nombre: 'batch=n', cuerpo: (n: number) => ({ batch: n }), query: () => '' },
   { nombre: 'query batch', cuerpo: () => ({}), query: (n: number, l: number) => `?batch=${n}&size=${l}` },
   { nombre: 'query page', cuerpo: () => ({}), query: (n: number, l: number) => `?page=${n}&size=${l}` },
+  { nombre: 'draw=n', cuerpo: (n: number) => ({ draw: n }), query: () => '' },
 ] as const;
 
 async function buscar(base: string, cookie: string, codigo: string, start = 0, length = 50, variante = 0): Promise<Response> {
   const v = VARIANTES_PAGINA[variante] ?? VARIANTES_PAGINA[0];
   const n = Math.floor(start / Math.max(1, length)) + 1; // página 1-based
   return fetch(`${base}/rest/search/simpleSearch${v.query(n, length)}`, {
-    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS),
+    // Pedidos grandes (catálogo completo en una sola consulta) tienen más tiempo.
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(length > 500 ? 60000 : TIMEOUT_MS),
     headers: { 'content-type': 'application/json', accept: 'application/json', cookie },
     body: JSON.stringify({ draw: 1, start, length, search: codigo, total: 0, ...v.cuerpo(n, length) }),
   });

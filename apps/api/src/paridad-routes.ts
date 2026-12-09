@@ -9,7 +9,7 @@ import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
 import { loyalConfigurado } from './loyal';
 import { synchronizeLoyal, proximaRevisionLoyal } from './loyal-sync';
-import { sincronizarCatalogoLoyal } from './loyal-catalogo';
+import { sincronizarCatalogoLoyal, fichasDeProducto } from './loyal-catalogo';
 
 /** Incoterms que se cargan en Worknet (desplegable del borrador). */
 export const INCOTERMS = ['FCA', 'FOB', 'EXW'] as const;
@@ -135,9 +135,11 @@ routes.get('/expo/ordenes-datos', async (c) => {
 routes.get('/expo/loyal/explorar', async (c) => {
   try {
     requirePermission(c.get('actor'), 'loyal.explore'); // solo admin ('*')
-    const q = z.object({ q: z.string().trim().min(1).max(60), start: z.coerce.number().int().min(0).max(100000).default(0), length: z.coerce.number().int().min(1).max(200).default(50), variante: z.coerce.number().int().min(0).max(6).default(0) })
-      .parse({ q: c.req.query('q'), start: c.req.query('start') ?? undefined, length: c.req.query('length') ?? undefined, variante: c.req.query('variante') ?? undefined });
-    const r = await explorarCatalogoQms(c.env, q.q, q.start, q.length, q.variante);
+    const q = z.object({ q: z.string().trim().min(1).max(60), start: z.coerce.number().int().min(0).max(100000).default(0), length: z.coerce.number().int().min(1).max(10000).default(50), variante: z.coerce.number().int().min(0).max(7).default(0), resumen: z.boolean().default(false) })
+      .parse({ q: c.req.query('q'), start: c.req.query('start') ?? undefined, length: c.req.query('length') ?? undefined, variante: c.req.query('variante') ?? undefined, resumen: c.req.query('resumen') === '1' });
+    const r0 = await explorarCatalogoQms(c.env, q.q, q.start, q.length, q.variante);
+    // resumen=1: sin las filas (para pedidos grandes), con cuántas son fichas de producto.
+    const r = q.resumen && r0.ok ? { ...r0, filas: r0.filas.slice(0, 5), fichasDeProducto: fichasDeProducto(r0.filas).length, clientes: new Set(fichasDeProducto(r0.filas).map((f) => f.sufijo)).size } : r0;
     await new Store(c.env).audit(c.get('actor').subject, 'loyal.explored', 'loyal', q.q, { start: q.start, length: q.length, ok: r.ok });
     return c.json(r);
   } catch (e) { return fail(c, e); }

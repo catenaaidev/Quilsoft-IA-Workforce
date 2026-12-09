@@ -11,6 +11,8 @@ import { Store } from './store';
  */
 export const TERMINO_CATALOGO = '20';
 const POR_PAGINA = 200;
+/** Forma de pedir páginas a Loyal (ver VARIANTES_PAGINA en loyal-qms.ts). [SUPUESTO] hasta confirmarla en producción. */
+const VARIANTE_PAGINA = 0;
 const CODIGO_FICHA = /^(\d{1,6})-(\d{2})-(\d{3})(?![\d])/;
 const limpiar = (s: string | null) => (s ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 const esAccion = (s: string | null) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase() === 'accion';
@@ -48,10 +50,14 @@ export async function sincronizarCatalogoLoyal(env: Bindings, opciones: { forzar
     corrida = { id, inicio: new Date().toISOString(), fin: null, paginas: 0, fichas: 0, error: null };
   }
   let { paginas, fichas } = corrida!;
-  let terminado = false, error: string | null = null;
+  let terminado = false, error: string | null = null, firmaAnterior = '';
   for (let i = 0; i < maxPaginas; i++) {
-    const r = await explorarCatalogoQms(env, TERMINO_CATALOGO, paginas * POR_PAGINA, POR_PAGINA);
+    const r = await explorarCatalogoQms(env, TERMINO_CATALOGO, paginas * POR_PAGINA, POR_PAGINA, VARIANTE_PAGINA);
     if (!r.ok) { error = r.motivo; break; }
+    // Si Loyal devuelve la misma página otra vez, no tiene sentido seguir: se corta y se avisa.
+    const firma = r.filas.slice(0, 5).map((f) => f.codigo).join('|');
+    if (i > 0 && firma === firmaAnterior) { error = 'Loyal devolvió la misma página dos veces (paginado no reconocido)'; terminado = true; break; }
+    firmaAnterior = firma;
     const nuevas = fichasDeProducto(r.filas);
     if (nuevas.length) await env.DB.batch(nuevas.map((f) => env.DB.prepare(
       `INSERT INTO catalogo_loyal(codigo, titulo, sufijo_cliente, estado, cumplida, actualizado) VALUES (?, ?, ?, ?, ?, ?)

@@ -78,6 +78,14 @@ describe('Catálogo de fichas de Loyal', () => {
     ])).toEqual([{ codigo: '5974-25-248', titulo: 'Alamos Chardonnay 2025 - Gallo Canada', sufijo: '248', estado: 'Cumplida', cumplida: true }]);
   });
 
+  it('si Loyal devuelve siempre la misma página, corta y avisa (no da vueltas en falso)', async () => {
+    const env = crearEnv(LOYAL);
+    loyalFalso(() => ({ total: 6250, results: Array.from({ length: 200 }, (_, i) => accion(`${1000 + i}-25-248`, 'Cumplida', CUMPLIDA)) }));
+    const r = await sincronizarCatalogoLoyal(env, { forzar: true, maxPaginas: 6 }) as any;
+    expect(r).toMatchObject({ terminado: true, corrida: { paginas: 1, fichas: 200 } });
+    expect(r.corrida.error).toContain('misma página');
+  });
+
   it('se recorre por tramos hasta terminar y queda disponible por cliente', async () => {
     const env = crearEnv(LOYAL);
     // 3 páginas de 200: dos llenas y una corta.

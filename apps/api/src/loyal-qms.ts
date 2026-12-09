@@ -93,11 +93,27 @@ async function iniciarSesion(env: Bindings, base: string): Promise<string> {
   return cookie;
 }
 
-async function buscar(base: string, cookie: string, codigo: string, start = 0, length = 50): Promise<Response> {
-  return fetch(`${base}/rest/search/simpleSearch`, {
+/**
+ * Formas de pedir la página N al buscador (Loyal ignora "start" y responde con batch {current, size, total}).
+ * Mientras no se sepa cuál usa, el catálogo prueba la que esté configurada; la exploración permite comparar.
+ */
+export const VARIANTES_PAGINA = [
+  { nombre: 'start', cuerpo: (_n: number, _l: number) => ({}), query: (_n: number, _l: number) => '' },
+  { nombre: 'current+size', cuerpo: (n: number, l: number) => ({ current: n, size: l }), query: () => '' },
+  { nombre: 'page+size', cuerpo: (n: number, l: number) => ({ page: n, size: l }), query: () => '' },
+  { nombre: 'batch{}', cuerpo: (n: number, l: number) => ({ batch: { current: n, size: l } }), query: () => '' },
+  { nombre: 'batch=n', cuerpo: (n: number) => ({ batch: n }), query: () => '' },
+  { nombre: 'query batch', cuerpo: () => ({}), query: (n: number, l: number) => `?batch=${n}&size=${l}` },
+  { nombre: 'query page', cuerpo: () => ({}), query: (n: number, l: number) => `?page=${n}&size=${l}` },
+] as const;
+
+async function buscar(base: string, cookie: string, codigo: string, start = 0, length = 50, variante = 0): Promise<Response> {
+  const v = VARIANTES_PAGINA[variante] ?? VARIANTES_PAGINA[0];
+  const n = Math.floor(start / Math.max(1, length)) + 1; // página 1-based
+  return fetch(`${base}/rest/search/simpleSearch${v.query(n, length)}`, {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS),
     headers: { 'content-type': 'application/json', accept: 'application/json', cookie },
-    body: JSON.stringify({ draw: 1, start, length, search: codigo, total: 0 }),
+    body: JSON.stringify({ draw: 1, start, length, search: codigo, total: 0, ...v.cuerpo(n, length) }),
   });
 }
 
@@ -105,14 +121,14 @@ async function buscar(base: string, cookie: string, codigo: string, start = 0, l
  * Exploración de SOLO LECTURA del buscador de Loyal (para evaluar si sirve como catálogo de productos):
  * devuelve el total que informa Loyal, las claves de la respuesta y las filas resumidas. No modifica nada.
  */
-export async function explorarCatalogoQms(env: Bindings, texto: string, start = 0, length = 50) {
+export async function explorarCatalogoQms(env: Bindings, texto: string, start = 0, length = 50, variante = 0) {
   const base = baseSegura(env.LOYAL_QMS_URL || '');
   if (!base || !env.LOYAL_QMS_USER || !env.LOYAL_QMS_PASSWORD) return { ok: false as const, motivo: 'Loyal QMS no está configurado' };
   try {
     for (let intento = 0; intento < 2; intento++) {
       if (!sesion || sesion.base !== base || sesion.usuario !== env.LOYAL_QMS_USER || sesion.vence < Date.now() || intento > 0)
         sesion = { base, usuario: env.LOYAL_QMS_USER!, cookie: await iniciarSesion(env, base), vence: Date.now() + SESION_MS };
-      const res = await buscar(base, sesion.cookie, texto, start, length);
+      const res = await buscar(base, sesion.cookie, texto, start, length, variante);
       if (!(res.ok && (res.headers.get('content-type') || '').includes('json'))) { sesion = null; continue; }
       const body = await res.json() as Record<string, unknown>;
       const results = Array.isArray(body.results) ? body.results as Record<string, unknown>[] : [];
@@ -120,7 +136,7 @@ export async function explorarCatalogoQms(env: Bindings, texto: string, start = 
       const total = [lote.total, body.recordsTotal, body.recordsFiltered, body.total].find((v) => typeof v === 'number') ?? null;
       const txt = (v: unknown) => (typeof v === 'string' ? v.slice(0, 200) : v == null ? null : String(v).slice(0, 200));
       return {
-        ok: true as const, total, devueltas: results.length,
+        ok: true as const, total, devueltas: results.length, lote: { current: lote.current ?? null, size: lote.size ?? null, total: lote.total ?? null },
         clavesRespuesta: Object.keys(body).slice(0, 30), clavesFila: results[0] ? Object.keys(results[0]).slice(0, 40) : [],
         filas: results.map((x) => ({ codigo: txt(x.viewEngineCode ?? x.code), titulo: txt(x.title), formulario: txt(x.abstractFormName), estado: txt(x.state), estadoI18n: txt(x.status_i18n) })),
       };

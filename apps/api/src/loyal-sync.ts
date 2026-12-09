@@ -34,6 +34,16 @@ export async function synchronizeLoyal(env: Bindings, actor = 'system', origen: 
   const res: ResultadoSync = { ...vacio, configured: true };
   const ahora = () => new Date().toISOString();
 
+  // Consultas a Loyal en paralelo (de a 6): la primera sola para iniciar sesión una vez, el resto en tandas.
+  const skus = new Set<string>();
+  try {
+    for (const r of (await env.DB.prepare(`SELECT DISTINCT trim(l.sku) sku FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.status IN ('review','blocked') AND trim(l.sku) <> ''
+      UNION SELECT DISTINCT trim(sku) FROM fichas_seguimiento WHERE stage <> 'completa'`).all<{ sku: string }>()).results ?? []) skus.add(r.sku);
+  } catch { /* antes de la migración de fichas: se consulta línea por línea */ }
+  const pendientes = [...skus];
+  if (pendientes.length) await consultar(pendientes.shift()!);
+  for (let i = 0; i < pendientes.length; i += 6) await Promise.all(pendientes.slice(i, i + 6).map((s) => consultar(s)));
+
   const orders = await env.DB.prepare("SELECT id, status FROM orders WHERE status IN ('review','blocked') ORDER BY updated_at ASC LIMIT 100").all<{ id: string; status: string }>();
   for (const row of orders.results || []) {
     const record = await store.getOrder(row.id);

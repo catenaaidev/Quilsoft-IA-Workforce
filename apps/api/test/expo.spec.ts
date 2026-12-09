@@ -166,6 +166,19 @@ describe('Borrador y CSV oficial Worknet', () => {
     expect(b.missing).toEqual([]);
   });
 
+  it('cliente escrito con su nombre: se identifica por el sufijo de los códigos; la fecha de carga de la OC llega al CSV', async () => {
+    env.AI = crearAI({ [MODELO_ECONOMICO_DEFECTO]: [respuesta({ ...ORDEN_OK, client: 'WINEBOW INC.', requestedLoadAt: '2026-12-28', lines: [{ ...ORDEN_OK.lines[0], sku: '285-24-001' }] })] });
+    const { orderId, documentId } = crearOrdenConDocumento('application/pdf', '%PDF-1.4');
+    await processDocument(env, orderId, documentId);
+    const b = await (await app.request(`/api/orders/${orderId}/csv-draft?preview=1`, { headers: COOKIE }, env)).json() as any;
+    expect(b.client.code).toBe('999001EXP');
+    expect(b.client.reason).toContain('sufijo -001');
+    expect(b.rows[0][3]).toBe('28/12/2026');
+    expect(b.missing.filter((m: string) => /Cliente|Destino|Condicion/.test(m))).toEqual([]);
+    const { claveProducto } = await import('../src/coincidencias');
+    expect(claveProducto('  alams   arg cabsv ')).toBe('ALAMS ARG CABSV');
+  });
+
   it('sin cliente resoluble, el borrador queda con pendientes y la aprobación se bloquea', async () => {
     env.AI = crearAI({ [MODELO_ECONOMICO_DEFECTO]: [respuesta({ ...ORDEN_OK, client: 'Cliente Desconocido' })] });
     const { orderId, documentId } = crearOrdenConDocumento('application/pdf', '%PDF-1.4');

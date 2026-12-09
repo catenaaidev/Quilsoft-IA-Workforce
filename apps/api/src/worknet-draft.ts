@@ -42,9 +42,16 @@ export interface ResolucionCliente {
   candidatos: string[];
 }
 
-export async function resolverCliente(env: Bindings, orderId: string, clienteOc: string | null, h: Historia): Promise<ResolucionCliente> {
+export async function resolverCliente(env: Bindings, orderId: string, clienteOc: string | null, h: Historia, skus: string[] = []): Promise<ResolucionCliente> {
   const texto = (clienteOc ?? '').trim();
   if (texto && h.clients.has(texto)) return { perfil: h.clients.get(texto)!, motivo: 'Código de cliente Worknet presente en la OC', candidatos: [texto] };
+  // Los códigos Worknet terminan en el sufijo del cliente (…-407 = 986407EXP): si todas las líneas
+  // comparten un sufijo y un solo cliente del historial lo tiene, ese es el cliente.
+  const sufijos = [...new Set(skus.map((x) => /^\d{1,6}-\d{2}-(\d{3})(?!\d)/.exec(x.trim())?.[1]).filter((x): x is string => !!x))];
+  if (sufijos.length === 1) {
+    const cand = [...h.clients.keys()].filter((k) => /^\d{6}/.test(k) && k.slice(3, 6) === sufijos[0]);
+    if (cand.length === 1) return { perfil: h.clients.get(cand[0])!, motivo: `Por el sufijo -${sufijos[0]} de los códigos Worknet de la OC${texto ? ` (en la OC figura "${texto}")` : ''}`, candidatos: cand };
+  }
   const asignada = await env.DB.prepare('SELECT list_code FROM order_price_list_assignments WHERE order_id = ?').bind(orderId).first<{ list_code: string }>();
   let listas: string[] = [];
   let motivo = '';
@@ -81,7 +88,7 @@ export async function borradorWorknet(env: Bindings, orderId: string): Promise<B
     if (skus.length) for (const x of (await env.DB.prepare(`SELECT codigo, deposito, producto FROM historial_productos WHERE codigo IN (${skus.map(() => '?').join(',')})`).bind(...skus).all<{ codigo: string; deposito: string | null; producto: string }>()).results ?? []) productos.set(x.codigo, x);
   } catch { /* sin histórico de productos */ }
   const h = await cargarHistorial(env);
-  const cliente = await resolverCliente(env, orderId, o.client, h);
+  const cliente = await resolverCliente(env, orderId, o.client, h, lineas.map((l) => l.sku));
   // Fecha PO = cuando el cliente manda la OC (fecha del correo); si no hay correo, la fecha de la OC.
   const correo = await env.DB.prepare('SELECT received_at FROM received_emails WHERE order_id = ? LIMIT 1').bind(orderId).first<{ received_at: string | null }>().catch(() => null);
   const fechaPo = (correo?.received_at && /^\d{4}-\d{2}-\d{2}/.test(correo.received_at) ? correo.received_at : null) ?? o.issued_at ?? o.received_at;
@@ -95,7 +102,7 @@ export async function borradorWorknet(env: Bindings, orderId: string): Promise<B
     const e = await env.DB.prepare(`SELECT e.extraction FROM document_extractions e JOIN documents d ON d.id = e.document_id WHERE d.order_id = ? ORDER BY e.created_at DESC LIMIT 1`).bind(orderId).first<{ extraction: string }>();
     if (e) ext = JSON.parse(e.extraction) ?? {};
   } catch { /* sin extracción */ }
-  const iso = (v: unknown) => (typeof v === 'string' && /^d{4}-d{2}-d{2}/.test(v) ? v : null);
+  const iso = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v : null);
   const draft = buildWorknetDraft({
     orderNumber: o.order_number, receivedAt: o.received_at, issuedAt: fechaPo, today: new Date().toISOString().slice(0, 10),
     observations: o.notes || (typeof ext.observations === 'string' ? ext.observations.slice(0, 250) : null), client: cliente.perfil,

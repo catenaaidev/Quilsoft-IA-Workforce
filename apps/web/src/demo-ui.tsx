@@ -284,6 +284,7 @@ type Vista = {
   orden: { id: string; order_number: string | null; client: string | null; received_at: string; status: string; mercado: string; formato: string; valor: number | null; moneda: string | null };
   correo: { de: string | null; asunto: string | null; fecha: string | null; adjuntos: string[]; texto: string } | null;
   documentos?: { id: string; mime_type: string; original_filename: string }[];
+  clienteElegido?: { sufijo: string; cliente: string } | null;
   total: number;
   lineas: { id: string; productoOc: string; codigoOc: string | null; codigo: string; sugerido: string | null; confianza: number | null; motivo: string | null; candidatos: { codigo: string; producto: string }[]; productoWorknet: string | null; cosecha: string | null; cajas: number; precio: number | null; moneda: string | null; origenPrecio: string | null; estado: string; estadoLoyal?: string | null }[];
 };
@@ -378,6 +379,24 @@ function VerOriginal({ docs }: { docs: NonNullable<Vista['documentos']> }) {
  * "Qué tenés que hacer ahora": la lista de pasos de la OC en castellano llano, con UN solo botón
  * para el paso que toca. Todo se resuelve desde el panel (no hace falta ir a otra pantalla).
  */
+/** "¿De qué cliente es esta OC?": buscador de los clientes del histórico. Lo elegido queda aprendido. */
+function ElegirCliente({ id, onListo }: { id: string; onListo: () => void }) {
+  const lista = useQuery({ queryKey: ['clientes-conocidos'], queryFn: () => api<{ cliente: string; sufijo: string }[]>('/expo/clientes-conocidos'), staleTime: 600000 });
+  const [texto, setTexto] = useState('');
+  const elegir = useMutation({ mutationFn: (sufijo: string) => api(`/expo/ordenes/${id}/cliente`, { method: 'POST', body: JSON.stringify({ sufijo }) }), onSuccess: onListo });
+  const t = texto.trim().toLowerCase();
+  const opciones = (lista.data ?? []).filter((c) => !t || c.cliente.toLowerCase().includes(t) || c.sufijo.includes(t)).slice(0, 8);
+  return <div className="max-w-md">
+    <input value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Buscá el cliente (ej.: Winebow)" aria-label="Buscar cliente" className="w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-[#2a3b47]" />
+    {lista.isLoading ? <p className="mt-2 text-sm text-slate-500">Cargando clientes…</p> : <ul className="mt-2 divide-y divide-slate-200 rounded-lg border border-slate-200 text-sm dark:divide-[#1f2f3a] dark:border-[#1f2f3a]">
+      {opciones.map((c) => <li key={c.sufijo + c.cliente}><button type="button" disabled={elegir.isPending} onClick={() => elegir.mutate(c.sufijo)} className="flex w-full justify-between px-3 py-2 text-left hover:bg-teal-500/10"><span>{c.cliente}</span><span className="text-slate-500">-{c.sufijo}</span></button></li>)}
+      {!opciones.length && <li className="px-3 py-2 text-slate-500">No hay clientes con ese nombre.</li>}
+    </ul>}
+    {elegir.isPending && <p className="mt-2 text-sm text-slate-500">Guardando y buscando los códigos de ese cliente…</p>}
+    {elegir.isError && <p className="mt-2 text-sm text-rose-500">{(elegir.error as Error).message}</p>}
+  </div>;
+}
+
 function ProximoPaso({ id, d }: { id: string; d: Vista }) {
   const qc = useQueryClient();
   const csv = useQuery({ queryKey: ['csv-preview', id], queryFn: () => api<{ missing: string[]; origins?: string[][] }>(`/orders/${id}/csv-draft?preview=1`), retry: false, refetchInterval: 15000, enabled: d.lineas.length > 0 });
@@ -395,7 +414,13 @@ function ProximoPaso({ id, d }: { id: string; d: Vista }) {
 
   type Item = { t: string; hecho: boolean; detalle?: string; boton?: React.ReactNode };
   const btn = (texto: string, onClick: () => void, primario = true) => <button type="button" disabled={accion.isPending} onClick={onClick} className={primario ? accentBtn : ghostBtn}>{accion.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}{texto}</button>;
+  // Solo aparece cuando la app no reconoció al cliente (o ya se eligió a mano).
+  // También cuando hay códigos dudosos: elegir el cliente acota la búsqueda a sus productos.
+  const pasoCliente: Item[] = d.orden.mercado === 'Sin identificar' || d.clienteElegido || sinCodigo > 0 ? [{ t: 'Cliente de la OC', hecho: cerrada || !!d.clienteElegido || (d.orden.mercado !== 'Sin identificar' && sinCodigo === 0),
+    detalle: d.clienteElegido ? `Cliente: ${d.clienteElegido.cliente}` : '¿De qué cliente es esta OC? Elegilo una vez y la app lo recuerda para las próximas.',
+    boton: <ElegirCliente id={id} onListo={refrescar} /> }] : [];
   const items: Item[] = [
+    ...pasoCliente,
     { t: 'Códigos de producto', hecho: cerrada || sinCodigo === 0, detalle: sinCodigo ? `Elegí el código Worknet de ${plural(sinCodigo, 'producto', 'productos')} (queda aprendido para la próxima).` : undefined, boton: btn('Ir a los productos', () => ir('productos')) },
     { t: 'Datos del CSV', hecho: cerrada || (csv.isSuccess && faltan === 0), detalle: faltan ? `Completá ${plural(faltan, 'dato', 'datos')} en amarillo del CSV.` : undefined, boton: btn('Ir al CSV', () => ir('csv')) },
     { t: 'Fichas técnicas en Loyal', hecho: cerrada || fichas.length === 0,

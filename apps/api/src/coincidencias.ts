@@ -2,6 +2,7 @@ import { coincidirProducto, sufijosCliente, CODIGO_WORKNET, type ProductoHistori
 import { Store } from './store';
 import { cargarHistorial } from './worknet-draft';
 import { fichasDelCliente } from './loyal-catalogo';
+import { clienteAprendido } from './cliente-aprendido';
 import type { Bindings } from './types';
 
 /** Clave con la que se recuerda un producto del cliente: su código o texto, sin diferencias de mayúsculas ni espacios. */
@@ -28,7 +29,9 @@ export async function aplicarCoincidencias(env: Bindings, orderId: string): Prom
   const sufijos = sufijosCliente({ codigoCliente: o.client, nombre: o.client, remitente: correo?.sender_address, asunto: correo?.subject }, clientes);
   // Si la OC trae códigos Worknet, el sufijo sale de ahí.
   for (const l of lineas) { const c = CODIGO_WORKNET.exec(`${l.sku} ${l.description}`)?.[1]; if (c && !sufijos.some((s) => s.sufijo === c.split('-')[2])) sufijos.unshift({ sufijo: c.split('-')[2], cliente: '', puntaje: 1 }); }
-  const usados = sufijos.slice(0, 3).map((s) => s.sufijo);
+  // Si una persona ya dijo de qué cliente es esta OC (o una del mismo cliente/remitente), se usa solo ese.
+  const clienteElegido = await clienteAprendido(env, orderId);
+  const usados = clienteElegido ? [clienteElegido.sufijo] : sufijos.slice(0, 3).map((s) => s.sufijo);
   const candidatos: ProductoHistorial[] = usados.length
     ? ((await env.DB.prepare(`SELECT codigo, sufijo, cosecha, producto, marca, variedad, ultimo_precio, moneda, veces, ultima_fecha, deposito FROM historial_productos WHERE sufijo IN (${usados.map(() => '?').join(',')})`).bind(...usados).all<ProductoHistorial>()).results ?? [])
     : [];
@@ -81,7 +84,7 @@ export async function aplicarCoincidencias(env: Bindings, orderId: string): Prom
 
   // Cliente: si la OC no lo identifica (o puso al proveedor), se toma el del sufijo con más líneas asignadas.
   let cliente: string | null = null;
-  const sufijoGanador = [...votos.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (sufijos.length === 1 ? sufijos[0].sufijo : null);
+  const sufijoGanador = [...votos.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? clienteElegido?.sufijo ?? (sufijos.length === 1 ? sufijos[0].sufijo : null);
   const sinCliente = !o.client?.trim() || /ESMERALDA|CATENA/i.test(o.client);
   if (sufijoGanador && sinCliente) {
     const h = await cargarHistorial(env);

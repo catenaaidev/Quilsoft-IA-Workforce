@@ -3,6 +3,7 @@ import {
   type ClientProfile, type ProductProfile, type WorknetDraft,
 } from '@workforce/domain';
 import type { Bindings } from './types';
+import { clienteAprendido } from './cliente-aprendido';
 
 /**
  * Borrador CSV Worknet para una OC, sin IA:
@@ -51,6 +52,12 @@ export async function resolverCliente(env: Bindings, orderId: string, clienteOc:
   if (sufijos.length === 1) {
     const cand = [...h.clients.keys()].filter((k) => /^\d{6}/.test(k) && k.slice(3, 6) === sufijos[0]);
     if (cand.length === 1) return { perfil: h.clients.get(cand[0])!, motivo: `Por el sufijo -${sufijos[0]} de los códigos Worknet de la OC${texto ? ` (en la OC figura "${texto}")` : ''}`, candidatos: cand };
+  }
+  // Cliente elegido por una persona para esta OC (o aprendido por el nombre/remitente).
+  const elegido = await clienteAprendido(env, orderId);
+  if (elegido) {
+    const cand = [...h.clients.keys()].filter((k) => /^\d{6}/.test(k) && k.slice(3, 6) === elegido.sufijo);
+    if (cand.length === 1) return { perfil: h.clients.get(cand[0])!, motivo: `Cliente elegido por una persona: ${elegido.cliente}`, candidatos: cand };
   }
   const asignada = await env.DB.prepare('SELECT list_code FROM order_price_list_assignments WHERE order_id = ?').bind(orderId).first<{ list_code: string }>();
   let listas: string[] = [];

@@ -76,7 +76,7 @@ test('reproduce la fila hecha a mano a partir de la OC + historial (sin IA)', ()
   assert.deepEqual(validateWorknetRows(draft.rows), []);
 });
 
-test('sin fuente oficial o con historial ambiguo los campos quedan pendientes (no se inventan)', () => {
+test('sin fuente oficial los campos quedan pendientes; con historial ambiguo se sugiere el último valor', () => {
   const draft = buildWorknetDraft({ orderNumber: 'OC-SIN-SUFIJO', receivedAt: null, issuedAt: '2026-11-10', client: null, lines: [{ sku: 'X-1', quantity: 10, unitPrice: null, product: null }] });
   const faltan = draft.missing.map((m) => m.column);
   for (const col of ['Cod. Cliente', 'Destino', 'Cod. Lista de Precio', 'Precio unit(USD)', 'Cajas x Pallet', 'Cantidad de Pallet', 'Deposito (VF / Junin) = Cod. Deposito Detalle', 'Incoterm']) {
@@ -86,7 +86,10 @@ test('sin fuente oficial o con historial ambiguo los campos quedan pendientes (n
   assert.ok(validateWorknetRows(draft.rows).length > 0);
   const { clients } = learnFromHistory(historial());
   const amb = buildWorknetDraft({ orderNumber: '4500000003', receivedAt: null, issuedAt: '2026-11-10', client: clients.get('999002EXP'), lines: [{ sku: '5970-25-002', quantity: 75, unitPrice: 24.42, product: null }] });
-  assert.ok(amb.missing.some((m) => m.column === 'Destino'));
+  // Historial ambiguo: no se exige a ciegas; se sugiere el último destino que usó el cliente y queda marcado para revisar.
+  assert.ok(!amb.missing.some((m) => m.column === 'Destino'));
+  assert.equal(amb.origins[0][5], 'sugerido');
+  assert.ok(clients.get('999002EXP').candidates.destination.includes(amb.rows[0][5]));
 });
 
 test('archivo para Worknet: 21 columnas, ";", CRLF, sin BOM, fechas sin ceros; se vuelve a leer igual', () => {

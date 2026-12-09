@@ -1,12 +1,12 @@
 import { Hono } from 'hono';
 import productCatalog from './product-catalog';
 import { z } from 'zod';
-import { validateOrder, generateCsv, sha256Hex, canTransition, matchesFileSignature } from '@workforce/domain';
+import { validateOrder, generateCsv, sha256Hex, canTransition, matchesFileSignature, WORKNET_HEADERS } from '@workforce/domain';
 import { authenticate, requirePermission, centralRequest, APP_SESSION_COOKIE, sessionTokenFromCookie } from './auth';
 import { Store } from './store';
 import { checkLoyal, loyalConfigurado } from './loyal';
 import { buildDraftCsv } from './csv-draft';
-import { borradorWorknet, textoCsvWorknet, WORKNET_MAPPING_ID } from './worknet-draft';
+import { borradorWorknet, limpiarCacheHistorial, textoCsvWorknet, WORKNET_MAPPING_ID } from './worknet-draft';
 import expoRoutes, { fuenteCorreo } from './expo-routes';
 import importarCorreoRoutes from './importar-correo';
 import paridadRoutes from './paridad-routes';
@@ -225,6 +225,11 @@ app.post('/api/orders/:id/csv',async c=>{try{
   const [file]=await store.insert('generated_csvs',{order_id:id,mapping_id:WORKNET_MAPPING_ID,r2_key:key,hash,generated_by:c.get('actor').subject});
   if(!(await store.transition(record.order,'csv_generated')))return c.json({error:'VERSION_CONFLICT_RECONCILE_EXPORT'},409);
   await store.audit(c.get('actor').subject,'csv.generated','order',id,{csvId:file.id,format:'worknet-22',sha256:hash,rows:b.draft.rows.length});
+  // El CSV aprobado pasa al historial oficial: los próximos pedidos del cliente aprenden de lo que se revisó y corrigió acá.
+  try{const fuente=`app-${file.id}`;
+   await c.env.DB.batch([c.env.DB.prepare("INSERT OR IGNORE INTO workforce_import_sources(id,filename,kind,sheet_name,headers_json,imported_at) VALUES (?,?,'csv','Worknet',?,?)").bind(fuente,`Aprobado en la app · OC ${record.order.orderNumber??id}.csv`.slice(0,200),JSON.stringify(WORKNET_HEADERS),new Date().toISOString()),
+    ...b.draft.rows.map((r,i)=>c.env.DB.prepare('INSERT OR IGNORE INTO workforce_import_rows(source_id,row_number,values_json) VALUES (?,?,?)').bind(fuente,i+2,JSON.stringify(r)))]);
+   limpiarCacheHistorial();}catch(e){console.error('CSV_HISTORY_SAVE_FAILED',String(e).slice(0,200));}
   return c.json({csvId:file.id,status:'pending_manual_erp_upload',format:'worknet-22',sha256:hash});
  }
  const assignment=await c.env.DB.prepare('SELECT list_code FROM order_price_list_assignments WHERE order_id=?').bind(id).first<{list_code:string}>();

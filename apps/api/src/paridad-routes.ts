@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { requirePermission } from './auth';
 import { Store } from './store';
-import { cargarHistorial } from './worknet-draft';
+import { borradorWorknet, cargarHistorial } from './worknet-draft';
 import { aplicarCoincidencias, claveProducto } from './coincidencias';
 import { CODIGO_WORKNET as CODIGO_WORKNET_ESTRICTO } from './loyal-qms';
 import { fuenteCorreo } from './expo-routes';
@@ -258,41 +258,45 @@ routes.post('/expo/ordenes/:id/recalcular-codigos', async (c) => {
  * Una persona elige (o escribe) el código Worknet de una línea. Se aplica a la línea y queda
  * aprendido para los próximos pedidos de ese cliente (equivalencias_producto).
  */
+async function asignarCodigoLinea(env: Bindings, id: string, lineId: string, codigo: string, actor: string, clienteOc: string | null) {
+  const l = await env.DB.prepare('SELECT sku, description, client_sku FROM order_lines WHERE id = ? AND order_id = ?').bind(lineId, id)
+    .first<{ sku: string; description: string; client_sku: string | null }>();
+  if (!l) throw new Error('NOT_FOUND');
+  const h = await env.DB.prepare('SELECT producto, ultimo_precio, moneda FROM historial_productos WHERE codigo = ?').bind(codigo)
+    .first<{ producto: string; ultimo_precio: number | null; moneda: string | null }>().catch(() => null);
+  const cat = h ? null : await env.DB.prepare('SELECT description FROM worknet_product_catalog WHERE code = ?').bind(codigo).first<{ description: string }>().catch(() => null);
+  const original = l.client_sku ?? l.sku;
+  const cambios: Record<string, unknown> = {
+    client_sku: original, sku: codigo, match_code: codigo, match_confidence: 1, technical_status: 'unknown', loyal_state: null,
+    match_candidates: JSON.stringify({ motivo: 'Elegido por una persona (queda aprendido para este cliente)', candidatos: [] }),
+  };
+  if (h?.ultimo_precio != null) { cambios.unit_price = h.ultimo_precio; cambios.currency = h.moneda ?? 'USD'; cambios.price_source = 'historial'; }
+  const keys = Object.keys(cambios);
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE order_lines SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => cambios[k] as any), lineId),
+    env.DB.prepare('UPDATE orders SET updated_at = ? WHERE id = ?').bind(new Date().toISOString(), id),
+    env.DB.prepare(`INSERT INTO equivalencias_producto(cliente,codigo_cliente,codigo_worknet,descripcion,actor) VALUES (?,?,?,?,?)
+      ON CONFLICT(cliente,codigo_cliente) DO UPDATE SET codigo_worknet=excluded.codigo_worknet, descripcion=excluded.descripcion, actor=excluded.actor,
+      veces=CASE WHEN equivalencias_producto.codigo_worknet=excluded.codigo_worknet THEN equivalencias_producto.veces+1 ELSE 1 END, actualizado=CURRENT_TIMESTAMP`)
+      .bind((clienteOc ?? '').trim(), claveProducto(original), codigo, (l.description || '').slice(0, 200), actor),
+  ]);
+  await new Store(env).audit(actor, 'order.line_code_chosen', 'order', id, { lineId, codigoCliente: original, codigo, anterior: l.sku });
+  return { producto: h?.producto ?? cat?.description ?? null, aviso: h || cat ? null : 'El código no figura en el catálogo ni en el histórico: verificalo antes de aprobar' };
+}
+const CODIGO_INVALIDO = 'Código Worknet inválido (ej.: 5964-25-248)';
+const OC_CERRADA = ['approved', 'csv_generated', 'completed'];
+
 routes.post('/expo/ordenes/:id/lineas/:lineId/codigo', async (c) => {
   try {
     requirePermission(c.get('actor'), 'orders.write');
     const id = z.string().uuid().parse(c.req.param('id')), lineId = z.string().uuid().parse(c.req.param('lineId'));
     const p = z.object({ codigo: z.string().trim().toUpperCase().regex(CODIGO_WORKNET_ESTRICTO) }).safeParse(await c.req.json().catch(() => null));
-    if (!p.success) return c.json({ error: 'Código Worknet inválido (ej.: 5964-25-248)' }, 400);
-    const { codigo } = p.data;
+    if (!p.success) return c.json({ error: CODIGO_INVALIDO }, 400);
     const o = await c.env.DB.prepare('SELECT status, client FROM orders WHERE id = ?').bind(id).first<{ status: string; client: string | null }>();
     if (!o) throw new Error('NOT_FOUND');
-    if (['approved', 'csv_generated', 'completed'].includes(o.status)) return c.json({ error: 'La OC ya fue aprobada: el código no se puede cambiar' }, 409);
-    const l = await c.env.DB.prepare('SELECT sku, description, client_sku, unit_price FROM order_lines WHERE id = ? AND order_id = ?').bind(lineId, id)
-      .first<{ sku: string; description: string; client_sku: string | null; unit_price: number | null }>();
-    if (!l) throw new Error('NOT_FOUND');
-    const h = await c.env.DB.prepare('SELECT producto, ultimo_precio, moneda FROM historial_productos WHERE codigo = ?').bind(codigo)
-      .first<{ producto: string; ultimo_precio: number | null; moneda: string | null }>().catch(() => null);
-    const cat = h ? null : await c.env.DB.prepare('SELECT description FROM worknet_product_catalog WHERE code = ?').bind(codigo).first<{ description: string }>().catch(() => null);
-    const original = l.client_sku ?? l.sku;
-    const actor = c.get('actor').subject;
-    const cambios: Record<string, unknown> = {
-      client_sku: original, sku: codigo, match_code: codigo, match_confidence: 1, technical_status: 'unknown', loyal_state: null,
-      match_candidates: JSON.stringify({ motivo: 'Elegido por una persona (queda aprendido para este cliente)', candidatos: [] }),
-    };
-    if (h?.ultimo_precio != null) { cambios.unit_price = h.ultimo_precio; cambios.currency = h.moneda ?? 'USD'; cambios.price_source = 'historial'; }
-    const keys = Object.keys(cambios);
-    await c.env.DB.batch([
-      c.env.DB.prepare(`UPDATE order_lines SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => cambios[k] as any), lineId),
-      c.env.DB.prepare('UPDATE orders SET updated_at = ? WHERE id = ?').bind(new Date().toISOString(), id),
-      c.env.DB.prepare(`INSERT INTO equivalencias_producto(cliente,codigo_cliente,codigo_worknet,descripcion,actor) VALUES (?,?,?,?,?)
-        ON CONFLICT(cliente,codigo_cliente) DO UPDATE SET codigo_worknet=excluded.codigo_worknet, descripcion=excluded.descripcion, actor=excluded.actor,
-        veces=CASE WHEN equivalencias_producto.codigo_worknet=excluded.codigo_worknet THEN equivalencias_producto.veces+1 ELSE 1 END, actualizado=CURRENT_TIMESTAMP`)
-        .bind((o.client ?? '').trim(), claveProducto(original), codigo, (l.description || '').slice(0, 200), actor),
-    ]);
-    await new Store(c.env).audit(actor, 'order.line_code_chosen', 'order', id, { lineId, codigoCliente: original, codigo, anterior: l.sku });
-    return c.json({ ok: true, codigo, producto: h?.producto ?? cat?.description ?? null,
-      aviso: h || cat ? null : 'El código no figura en el catálogo ni en el histórico: verificalo antes de aprobar' });
+    if (OC_CERRADA.includes(o.status)) return c.json({ error: 'La OC ya fue aprobada: el código no se puede cambiar' }, 409);
+    const r = await asignarCodigoLinea(c.env, id, lineId, p.data.codigo, c.get('actor').subject, o.client);
+    return c.json({ ok: true, codigo: p.data.codigo, ...r });
   } catch (e) { return fail(c, e); }
 });
 
@@ -301,11 +305,31 @@ routes.put('/expo/ordenes/:id/borrador', async (c) => {
     requirePermission(c.get('actor'), 'orders.write');
     const id = z.string().uuid().parse(c.req.param('id'));
     const b = z.object({ fila: z.number().int().min(-1).max(500), columna: z.number().int().min(0).max(21), valor: z.string().trim().max(500).nullable() }).parse(await c.req.json());
-    if ([9, 10, 12, 13].includes(b.columna)) return c.json({ error: 'Código, cajas y precio se corrigen en la línea de la OC' }, 400);
     if (b.columna === 11 && b.valor !== null && !['77', '15'].includes(b.valor)) return c.json({ error: 'El depósito debe ser 77 (Vista Flores) o 15 (Junín)' }, 400);
-    const o = await c.env.DB.prepare('SELECT status FROM orders WHERE id = ?').bind(id).first<{ status: string }>();
+    const o = await c.env.DB.prepare('SELECT status, client FROM orders WHERE id = ?').bind(id).first<{ status: string; client: string | null }>();
     if (!o) throw new Error('NOT_FOUND');
-    if (['approved', 'csv_generated', 'completed'].includes(o.status)) return c.json({ error: 'La OC ya fue aprobada: el borrador no se puede cambiar' }, 409);
+    if (OC_CERRADA.includes(o.status)) return c.json({ error: 'La OC ya fue aprobada: el borrador no se puede cambiar' }, 409);
+    // Código, cajas y precio son datos de la línea de la OC: se corrigen ahí (y el código queda aprendido).
+    if ([10, 12, 13].includes(b.columna)) {
+      if (b.fila < 0) return c.json({ error: 'Código, cajas y precio se corrigen línea por línea' }, 400);
+      const linea = await c.env.DB.prepare('SELECT id FROM order_lines WHERE order_id = ? ORDER BY sort_order LIMIT 1 OFFSET ?').bind(id, b.fila).first<{ id: string }>();
+      if (!linea) throw new Error('NOT_FOUND');
+      const actor = c.get('actor').subject;
+      if (b.columna === 10) {
+        const codigo = (b.valor ?? '').toUpperCase();
+        if (!CODIGO_WORKNET_ESTRICTO.test(codigo)) return c.json({ error: CODIGO_INVALIDO }, 400);
+        const r = await asignarCodigoLinea(c.env, id, linea.id, codigo, actor, o.client);
+        return c.json({ ok: true, aviso: r.aviso });
+      }
+      const n = Number((b.valor ?? '').replace(/\./g, '').replace(',', '.'));
+      if (b.columna === 12 && !(Number.isInteger(n) && n > 0)) return c.json({ error: 'Las cajas deben ser un número entero mayor a 0' }, 400);
+      if (b.columna === 13 && !(Number.isFinite(n) && n > 0)) return c.json({ error: 'El precio debe ser un número mayor a 0 (ej.: 24,85)' }, 400);
+      const cambio = b.columna === 12 ? { quantity: n } : { unit_price: n, price_source: 'persona' };
+      const keys = Object.keys(cambio) as (keyof typeof cambio)[];
+      await c.env.DB.prepare(`UPDATE order_lines SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => (cambio as any)[k]), linea.id).run();
+      await new Store(c.env).audit(actor, 'order.line_corrected', 'order', id, { lineId: linea.id, ...cambio });
+      return c.json({ ok: true });
+    }
     if (b.valor === null) await c.env.DB.prepare('DELETE FROM borrador_ajustes WHERE order_id = ? AND fila = ? AND columna = ?').bind(id, b.fila, b.columna).run();
     else await c.env.DB.prepare(`INSERT INTO borrador_ajustes(order_id,fila,columna,valor,actor,actualizado) VALUES (?,?,?,?,?,CURRENT_TIMESTAMP)
       ON CONFLICT(order_id,fila,columna) DO UPDATE SET valor=excluded.valor, actor=excluded.actor, actualizado=CURRENT_TIMESTAMP`).bind(id, b.fila, b.columna, b.valor, c.get('actor').subject).run();
@@ -385,7 +409,16 @@ routes.get('/expo/ordenes/:id/pasos', async (c) => {
     pasos.push({ paso: 'Validación de fichas (Loyal)', estado: !totalLineas ? 'pendiente' : pendientesFicha === 0 ? 'hecho' : 'en_curso', detalle: totalLineas ? `${aprobadas} de ${totalLineas} líneas con ficha aprobada${pendientesFicha ? ` · ${pendientesFicha} sin confirmar` : ''}` : 'Sin líneas' });
     const aprob = ev('order.approved'), gen = ev('csv.generated'), fin = ev('erp.manual_upload_confirmed');
     pasos.push({ paso: 'Aprobación humana', estado: aprob ? 'hecho' : ['approved', 'csv_generated', 'completed'].includes(o.status) ? 'hecho' : 'pendiente', detalle: aprob ? `Aprobó ${aprob.actor_subject}` : 'Ninguna OC se aprueba solo por IA', cuando: aprob?.occurred_at ?? null });
-    pasos.push({ paso: 'CSV para Worknet', estado: gen || csv ? 'hecho' : 'pendiente', detalle: gen || csv ? 'CSV generado y registrado con hash' : 'Se genera después de aprobar', cuando: gen?.occurred_at ?? csv?.generated_at ?? null });
+    if (gen || csv) pasos.push({ paso: 'CSV para Worknet', estado: 'hecho', detalle: 'CSV generado y registrado con hash', cuando: gen?.occurred_at ?? csv?.generated_at ?? null });
+    else if (!totalLineas) pasos.push({ paso: 'CSV para Worknet', estado: 'pendiente', detalle: 'Se arma apenas se extraen las líneas', cuando: null });
+    else {
+      // El CSV ya está armado (borrador): se informa qué falta para que sea el definitivo.
+      let faltan = 0, sugeridos = 0;
+      try { const b = await borradorWorknet(env, id); faltan = new Set(b?.draft.missing.map((m) => m.column)).size; sugeridos = (b?.draft.origins ?? []).flat().filter((x) => x === 'sugerido').length; } catch { /* sin borrador */ }
+      const falta = [faltan && `completar ${faltan} ${faltan === 1 ? 'dato' : 'datos'}`, sugeridos && `revisar ${sugeridos} ${sugeridos === 1 ? 'sugerencia' : 'sugerencias'}`,
+        pendientesFicha && `${pendientesFicha} ${pendientesFicha === 1 ? 'ficha' : 'fichas'} en Loyal`, !['approved'].includes(o.status) && 'aprobación'].filter(Boolean);
+      pasos.push({ paso: 'CSV para Worknet', estado: 'en_curso', detalle: `CSV armado (borrador)${falta.length ? ' · falta: ' + falta.join(', ') : ' · listo para generar el definitivo'}`, cuando: null });
+    }
     pasos.push({ paso: 'Carga manual en Worknet', estado: fin ? 'hecho' : 'pendiente', detalle: fin ? `Confirmó ${fin.actor_subject}` : 'La realiza una persona; la plataforma nunca escribe en el ERP', cuando: fin?.occurred_at ?? null });
     return c.json({ orderId: id, pasos });
   } catch (e) { return fail(c, e); }

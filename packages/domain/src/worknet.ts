@@ -50,7 +50,8 @@ export const COL = {
  */
 export const WORKNET_REQUIRED = [0, 2, 4, 5, 6, 7, 10, 11, 12, 13, 15, 16, 17, 18, 19] as const;
 
-export type Origen = 'oc' | 'historial' | 'regla' | 'persona' | 'pendiente';
+/** 'sugerido': el último valor que usó el cliente cuando el historial no es unánime; una persona lo revisa. */
+export type Origen = 'oc' | 'historial' | 'regla' | 'persona' | 'sugerido' | 'pendiente';
 
 /**
  * Datos fijos del cliente aprendidos del historial. Un campo es null cuando el historial
@@ -69,9 +70,17 @@ export interface ClientProfile {
   palletType: string | null;
   incoterm: string | null;
   deposit: string | null;
-  candidates: Partial<Record<'destination' | 'conditionCode' | 'orderDiscount' | 'lineDiscount' | 'container' | 'palletType' | 'incoterm' | 'deposit', string[]>>;
+  candidates: Partial<Record<CampoCliente, string[]>>;
+  /** Valor del pedido más reciente del cliente, para sugerir cuando el historial no es unánime. */
+  recent?: Partial<Record<CampoCliente, string>>;
+  /** Cajas por pallet unánimes en todos los pedidos del cliente (p. ej. slip sheets de 75). */
+  boxesPerPallet?: number | null;
+  recentBoxesPerPallet?: number | null;
+  /** Observaciones del pedido más reciente (se adapta la cantidad de pallets). */
+  recentObservation?: string | null;
   samples: number;
 }
+export type CampoCliente = 'destination' | 'conditionCode' | 'orderDiscount' | 'lineDiscount' | 'container' | 'palletType' | 'incoterm' | 'deposit';
 
 export interface ProductProfile {
   sku: string;
@@ -148,12 +157,19 @@ export function learnFromHistory(rows: string[][]): { clients: Map<string, Clien
   for (const [code, rs] of porCliente) {
     const perfil: ClientProfile = {
       clientCode: code, destination: null, conditionCode: null, priceListCode: mode(rs.map((r) => r[COL.lista])), orderDiscount: null,
-      lineDiscount: null, container: null, palletType: null, incoterm: null, deposit: null, candidates: {}, samples: rs.length,
+      lineDiscount: null, container: null, palletType: null, incoterm: null, deposit: null, candidates: {}, recent: {}, samples: rs.length,
     };
+    // Más reciente al final: por Fecha PO (o PI); a igual fecha, el orden de carga.
+    const orden = rs.map((r, i) => ({ r, i, t: (parseDmy(r[COL.fechaPO] ?? '') ?? parseDmy(r[COL.fechaPI] ?? ''))?.getTime() ?? 0 })).sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.r);
+    const ultimo = (col: number) => [...orden].reverse().map((r) => r[col]?.trim()).find(Boolean) ?? null;
     for (const [campo, col] of Object.entries(campos) as [keyof typeof campos, number][]) {
       perfil[campo] = unanimeEn(rs, col);
-      if (perfil[campo] === null) perfil.candidates[campo] = distintos(rs.map((r) => r[col]));
+      if (perfil[campo] === null) { perfil.candidates[campo] = distintos(rs.map((r) => r[col])); const u = ultimo(col); if (u) perfil.recent![campo] = u; }
     }
+    const cxp = unanimeEn(rs, COL.cajasPallet), ucxp = ultimo(COL.cajasPallet);
+    perfil.boxesPerPallet = cxp && /^\d+$/.test(cxp) ? Number(cxp) : null;
+    perfil.recentBoxesPerPallet = ucxp && /^\d+$/.test(ucxp) ? Number(ucxp) : null;
+    perfil.recentObservation = ultimo(COL.observaciones);
     clients.set(code, perfil);
   }
   const products = new Map<string, ProductProfile>();
@@ -196,6 +212,8 @@ export interface DraftInput {
   today?: string | null;
   requestedLoadAt?: string | null; // ISO, si la OC o una persona la indica
   observations?: string | null;
+  /** Incoterm indicado en la OC (tiene prioridad sobre el historial). */
+  incoterm?: string | null;
   client: ClientProfile | null;
   /** Lista de precios del maestro "Dashboard Reporte de Ventas ME" (tiene prioridad sobre el historial). */
   priceListCode?: string | null;
@@ -231,25 +249,43 @@ export function buildWorknetDraft(input: DraftInput): WorknetDraft {
   const reqOrigin: Origen = req ? 'oc' : 'pendiente';
   const c = input.client;
   const depSufijo = depositFromOrderNumber(input.orderNumber);
+  /** Dato fijo del cliente: unánime → historial; si no, el último que usó → sugerido. */
+  const delCliente = (campo: CampoCliente): [string | null, Origen] => {
+    const v = c?.[campo];
+    if (v) return [v, 'historial'];
+    const u = c?.recent?.[campo];
+    return u ? [u, 'sugerido'] : [null, 'historial'];
+  };
+  const cxpDe = (l: DraftInput['lines'][number]): [number | null, Origen] => {
+    if (l.boxesPerPallet) return [l.boxesPerPallet, 'oc'];
+    const h = (c && l.product?.boxesPerPalletByClient?.[c.clientCode]) ?? c?.boxesPerPallet ?? l.product?.boxesPerPallet ?? null;
+    if (h) return [h, 'historial'];
+    const r = cajasPorPalletPorFormato(l.bottlesPerBox);
+    if (r) return [r, 'regla'];
+    return c?.recentBoxesPerPallet ? [c.recentBoxesPerPallet, 'sugerido'] : [null, 'regla'];
+  };
+  // Observaciones: las de la OC; si no hay, las del último pedido del cliente con la cantidad de pallets de esta OC.
+  const totalPallets = Math.ceil(input.lines.reduce((s, l) => { const [x] = cxpDe(l); return s + (l.quantity && x ? l.quantity / x : 0); }, 0));
+  const obsOc = input.observations?.trim() || null;
+  const obsSug = !obsOc && c?.recentObservation ? c.recentObservation.replace(/(ARMAR\s+)\d+/i, (_m, a) => `${a}${totalPallets || 1}`) : null;
   for (const [i, l] of input.lines.entries()) {
-    // Cajas por pallet: de la OC; si no, del historial del cliente; si no, regla 6 → 140 / 12 → 70.
-    const cxpHist = (c && l.product?.boxesPerPalletByClient?.[c.clientCode]) ?? l.product?.boxesPerPallet ?? null;
-    const cxpRegla = cajasPorPalletPorFormato(l.bottlesPerBox);
-    const cxp = l.boxesPerPallet ?? cxpHist ?? cxpRegla;
-    const cxpOrigin: Origen = l.boxesPerPallet ? 'oc' : cxpHist ? 'historial' : 'regla';
-    const deposit = depSufijo ?? l.deposit ?? c?.deposit ?? null;
-    const depOrigin: Origen = depSufijo ? 'regla' : 'historial';
+    // Cajas por pallet: de la OC; si no, del historial (producto y cliente, cliente, producto); si no, regla 6 → 140 / 12 → 70.
+    const [cxp, cxpOrigin] = cxpDe(l);
+    const [depCli, depCliOrigen] = delCliente('deposit');
+    const deposit = depSufijo ?? l.deposit ?? depCli;
+    const depOrigin: Origen = depSufijo ? 'regla' : l.deposit ? 'historial' : depCliOrigen;
+    const ocInco = input.incoterm?.trim().toUpperCase() || null;
     // Pallets de la línea (pueden ser fraccionarios cuando se mezclan cajas de 6 y de 12 en un pallet).
     const pallets = l.quantity !== null && l.quantity > 0 && cxp ? Math.round((l.quantity / cxp) * 10) / 10 : null;
     const lista = input.priceListCode || c?.priceListCode || null;
     const celdas: [string | null, Origen][] = [
       [input.orderNumber?.trim() || null, 'oc'], [pi, 'oc'], [po, 'oc'], [req, reqOrigin],
-      [c?.clientCode || null, 'historial'], [c?.destination || null, 'historial'], [c?.conditionCode || null, 'historial'],
-      [lista, 'historial'], [c?.orderDiscount ?? null, 'historial'], [l.product?.shortName || null, 'historial'],
+      [c?.clientCode || null, 'historial'], delCliente('destination'), delCliente('conditionCode'),
+      [lista, 'historial'], delCliente('orderDiscount'), [l.product?.shortName || null, 'historial'],
       [l.sku?.trim() || null, 'oc'], [deposit, depOrigin], [l.quantity !== null && l.quantity > 0 ? String(l.quantity) : null, 'oc'],
-      [l.unitPrice !== null && l.unitPrice > 0 ? decimalComma(l.unitPrice) : null, l.priceOrigin === 'historial' ? 'historial' : 'oc'], [c?.lineDiscount ?? null, 'historial'],
-      [pallets !== null ? decimalComma(pallets) : null, 'regla'], [c?.container || null, 'historial'], [c?.palletType || null, 'historial'],
-      [c?.incoterm || null, 'historial'], [cxp !== null ? String(cxp) : null, cxpOrigin], [input.observations?.trim() || null, 'oc'],
+      [l.unitPrice !== null && l.unitPrice > 0 ? decimalComma(l.unitPrice) : null, l.priceOrigin === 'historial' ? 'historial' : 'oc'], delCliente('lineDiscount'),
+      [pallets !== null ? decimalComma(pallets) : null, 'regla'], delCliente('container'), delCliente('palletType'),
+      ocInco ? [ocInco, 'oc'] : delCliente('incoterm'), [cxp !== null ? String(cxp) : null, cxpOrigin], obsOc ? [obsOc, 'oc'] : [obsSug, 'sugerido'],
       ['', 'oc'],
     ];
     // Correcciones de una persona (tienen prioridad sobre todo lo calculado).

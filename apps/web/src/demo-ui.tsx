@@ -335,8 +335,11 @@ function ProximoPaso({ id, d }: { id: string; d: Vista }) {
         <button type="button" disabled={accion.isPending || referencia.trim().length < 3} className={accentBtn} onClick={() => accion.mutate({ path: `/orders/${id}/complete`, body: { confirmedManualUpload: true, reference: referencia.trim() } })}>Ya lo cargué</button></div> },
   ];
   // El paso que toca: el primero sin hacer. Mientras se lee el documento no hay nada que hacer.
-  const actual = ['received', 'processing'].includes(s) ? -1 : items.findIndex((x) => !x.hecho);
+  // Mientras se calcula el CSV no se marca ningún paso (evita mostrar uno equivocado unos segundos).
+  const revisando = !cerrada && d.lineas.length > 0 && csv.isLoading;
+  const actual = ['received', 'processing'].includes(s) || revisando ? -1 : items.findIndex((x) => !x.hecho);
   const titulo = s === 'error' ? 'No se pudo leer el documento: revisalo a mano.' : ['received', 'processing'].includes(s) ? 'Leyendo el documento… en un momento aparece todo.'
+    : revisando ? 'Revisando la OC…'
     : actual === -1 ? '¡Listo! Esta OC ya está cargada en Worknet.' : items[actual].detalle ?? items[actual].t;
   return <div className="rounded-xl border-2 border-teal-500/60 bg-teal-500/5 p-4">
     <p className="text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">Qué tenés que hacer ahora</p>

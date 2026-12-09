@@ -28,7 +28,7 @@ describe('Resumen y bandeja con datos reales', () => {
     expect(status).toBe(200);
     expect(body.kpis).toMatchObject({ recibidas: 2, hoy: 2, procesadas: 2, bloqueadas: 1, enRevision: 1, horasLiberadas: null, ahorroUsd: null, ahorroConfigurado: false });
     expect(body.porMercado).toEqual(expect.arrayContaining([{ mercado: 'EE.UU.', oc: 1, valor: 2000 }, { mercado: 'Sin identificar', oc: 1, valor: 0 }]));
-    expect(body.cuelloDeBotella).toEqual({ ocBloqueadas: 1, valorInmovilizado: 2000, sinPrecio: 0 });
+    expect(body.cuelloDeBotella).toEqual({ ocBloqueadas: 1, valorInmovilizado: 2000, sinPrecio: 0, otrasMonedas: 0 });
   });
 
   it('formato, valor y mercado de cada OC (precio faltante = valor desconocido, no cero)', async () => {

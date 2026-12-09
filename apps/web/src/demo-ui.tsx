@@ -36,7 +36,7 @@ const ghostBtn = 'inline-flex items-center justify-center gap-2 rounded-lg borde
 type Resumen = {
   kpis: { recibidas: number; hoy: number; procesadas: number; enRevision: number; bloqueadas: number; csvGenerados: number; fichasAbiertas: number; horasLiberadas: number | null; ahorroUsd: number | null; ahorroConfigurado: boolean };
   porMercado: { mercado: string; oc: number; valor: number }[];
-  cuelloDeBotella: { ocBloqueadas: number; valorInmovilizado: number; sinPrecio: number };
+  cuelloDeBotella: { ocBloqueadas: number; valorInmovilizado: number; sinPrecio: number; otrasMonedas?: number };
   actividad: { cuando: string; texto: string; actor: string; recurso: string; id: string }[];
 };
 const useResumen = () => useQuery({ queryKey: ['expo-resumen'], queryFn: () => api<Resumen>('/expo/resumen'), refetchInterval: 30000, retry: false });
@@ -46,6 +46,9 @@ const nav = [
   { to: '/', name: 'Resumen', icon: LayoutDashboard },
   { to: '/ordenes', name: 'Órdenes de compra', icon: ClipboardList, badge: 'bloqueadas' as const },
   { to: '/fichas', name: 'Fichas técnicas', icon: FileCheck2, badge: 'fichas' as const },
+];
+// Pantallas de gestión: plegadas bajo "Más" para que el uso diario sean solo 3 opciones.
+const navMas = [
   { to: '/agentes', name: 'Agentes', icon: Bot },
   { to: '/automatizaciones', name: 'Automatizaciones', icon: Layers },
   { to: '/integraciones', name: 'Integraciones', icon: PlugZap },
@@ -75,6 +78,12 @@ export function Shell() {
         <n.icon size={17} /><span className="flex-1">{n.name}</span>
         {n.badge && badge(n.badge) > 0 && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">{badge(n.badge)}</span>}
       </NavLink>)}
+      <details className="pt-3" open={navMas.some((n) => loc.pathname.startsWith(n.to))}>
+        <summary className="cursor-pointer list-none px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300">Más ▾</summary>
+        {navMas.map((n) => <NavLink key={n.to} to={n.to} onClick={() => setAbierto(false)}
+          className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition ${isActive ? 'bg-teal-400/10 font-semibold text-white ring-1 ring-teal-400/40' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}>
+          <n.icon size={16} /><span className="flex-1">{n.name}</span></NavLink>)}
+      </details>
     </nav>
     <div className="m-3 space-y-3 rounded-xl border border-white/10 p-3">
       <div className="flex items-center gap-2 text-sm"><span className="h-2 w-2 rounded-full bg-emerald-400" /><div><div className="font-semibold text-white">Catena Zapata</div><div className="text-[11px] text-slate-400">{who.data?.actor.displayName ?? 'Acceso BESA'} · 1 agente activo</div></div></div>
@@ -156,7 +165,7 @@ export function ResumenPage() {
       </section>
       <section className={`${card} p-5`}>
         <h2 className={`mb-3 font-semibold ${strong}`}>El cuello de botella</h2>
-        <p className="text-sm leading-relaxed">Una orden se frena entera si falta una sola ficha técnica. Hoy hay <strong className="text-amber-500">{cb.ocBloqueadas} OC bloqueadas</strong> por fichas o datos pendientes: <strong className={strong}>{usd(cb.valorInmovilizado)} inmovilizados</strong>{cb.sinPrecio ? ` (${cb.sinPrecio} sin precio no suman)` : ''}. Resolver la ficha desbloquea la orden.</p>
+        <p className="text-sm leading-relaxed">Una orden se frena entera si falta una sola ficha técnica. Hoy hay <strong className="text-amber-500">{cb.ocBloqueadas} OC bloqueadas</strong> por fichas o datos pendientes: <strong className={strong}>{usd(cb.valorInmovilizado)} inmovilizados</strong>{cb.sinPrecio || cb.otrasMonedas ? ` (no suman: ${[cb.sinPrecio ? `${cb.sinPrecio} sin precio` : '', cb.otrasMonedas ? `${cb.otrasMonedas} en otra moneda` : ''].filter(Boolean).join(', ')})` : ''}. Resolver la ficha desbloquea la orden.</p>
         <Link to="/fichas" className={`${ghostBtn} mt-4`}>Ver fichas pendientes <ArrowRight size={14} /></Link>
       </section>
     </div>
@@ -289,6 +298,56 @@ function ElegirCodigo({ orderId, lineId, candidatos }: { orderId: string; lineId
   </div>;
 }
 
+/**
+ * "Qué tenés que hacer ahora": la lista de pasos de la OC en castellano llano, con UN solo botón
+ * para el paso que toca. Todo se resuelve desde el panel (no hace falta ir a otra pantalla).
+ */
+function ProximoPaso({ id, d }: { id: string; d: Vista }) {
+  const qc = useQueryClient();
+  const csv = useQuery({ queryKey: ['csv-preview', id], queryFn: () => api<{ missing: string[]; origins?: string[][] }>(`/orders/${id}/csv-draft?preview=1`), retry: false, refetchInterval: 15000, enabled: d.lineas.length > 0 });
+  const [referencia, setReferencia] = useState('');
+  const refrescar = () => { for (const k of [['vista', id], ['pasos', id], ['csv-preview', id], ['orders'], ['expo-ordenes-datos']]) qc.invalidateQueries({ queryKey: k }); };
+  const accion = useMutation({ mutationFn: (x: { path: string; body?: unknown }) => api(x.path, { method: 'POST', body: x.body ? JSON.stringify(x.body) : undefined }), onSettled: refrescar });
+  const s = d.orden.status;
+  const ir = (ancla: string) => document.getElementById(ancla)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const sinCodigo = d.lineas.filter((l) => l.estado === 'a_confirmar' || l.estado === 'sin_codigo').length;
+  const faltan = new Set((csv.data?.missing ?? []).map((m) => m.replace(/^L[ií]nea \d+: /, ''))).size;
+  const sugeridos = (csv.data?.origins ?? []).flat().filter((x) => x === 'sugerido').length;
+  const fichas = d.lineas.filter((l) => !['lista', 'a_confirmar', 'sin_codigo'].includes(l.estado));
+  const cerrada = ['approved', 'csv_generated', 'completed'].includes(s);
+  const plural = (n: number, a: string, b: string) => `${n} ${n === 1 ? a : b}`;
+
+  type Item = { t: string; hecho: boolean; detalle?: string; boton?: React.ReactNode };
+  const btn = (texto: string, onClick: () => void, primario = true) => <button type="button" disabled={accion.isPending} onClick={onClick} className={primario ? accentBtn : ghostBtn}>{accion.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}{texto}</button>;
+  const items: Item[] = [
+    { t: 'Códigos de producto', hecho: cerrada || sinCodigo === 0, detalle: sinCodigo ? `Elegí el código Worknet de ${plural(sinCodigo, 'producto', 'productos')} (queda aprendido para la próxima).` : undefined, boton: btn('Ir a los productos', () => ir('productos')) },
+    { t: 'Datos del CSV', hecho: cerrada || (csv.isSuccess && faltan === 0), detalle: faltan ? `Completá ${plural(faltan, 'dato', 'datos')} en amarillo del CSV.` : undefined, boton: btn('Ir al CSV', () => ir('csv')) },
+    { t: 'Fichas técnicas en Loyal', hecho: cerrada || fichas.length === 0,
+      detalle: fichas.length ? `Esperando que ${fichas.length === 1 ? 'esté "Cumplida" la ficha de' : 'estén "Cumplida" las fichas de'} ${fichas.map((l) => l.codigo).join(', ')}. Se revisa sola cada pocos minutos.` : undefined,
+      boton: btn('Consultar Loyal ahora', () => accion.mutate({ path: `/orders/${id}/check-loyal` }), false) },
+    { t: 'Aprobación', hecho: cerrada, detalle: sugeridos ? `Revisá los ${sugeridos} datos en naranja del CSV (son sugerencias) y aprobá.` : 'Todo listo: revisá el CSV y aprobá.',
+      // Si quedó "bloqueada" aunque las fichas ya estén, primero se vuelve a consultar Loyal (eso la desbloquea).
+      boton: s === 'blocked' ? btn('Consultar Loyal y desbloquear', () => accion.mutate({ path: `/orders/${id}/check-loyal` })) : btn('Aprobar OC', () => accion.mutate({ path: `/orders/${id}/approve` })) },
+    { t: 'CSV para Worknet', hecho: ['csv_generated', 'completed'].includes(s), detalle: 'Generá el CSV final.', boton: btn('Generar CSV', () => accion.mutate({ path: `/orders/${id}/csv` })) },
+    { t: 'Cargado en Worknet', hecho: s === 'completed', detalle: 'Descargá el CSV, cargalo en Worknet y avisá acá con el número de pedido de Worknet.',
+      boton: <div className="flex flex-wrap items-center gap-2"><a href={`/api/orders/${id}/csv`} className={ghostBtn}><Download size={15} />Descargar CSV</a>
+        <input value={referencia} onChange={(e) => setReferencia(e.target.value)} placeholder="Nº de pedido en Worknet" aria-label="Número de pedido en Worknet" className="w-44 rounded-lg border border-slate-300 bg-transparent px-2 py-2 text-sm dark:border-[#2a3b47]" />
+        <button type="button" disabled={accion.isPending || referencia.trim().length < 3} className={accentBtn} onClick={() => accion.mutate({ path: `/orders/${id}/complete`, body: { confirmedManualUpload: true, reference: referencia.trim() } })}>Ya lo cargué</button></div> },
+  ];
+  // El paso que toca: el primero sin hacer. Mientras se lee el documento no hay nada que hacer.
+  const actual = ['received', 'processing'].includes(s) ? -1 : items.findIndex((x) => !x.hecho);
+  const titulo = s === 'error' ? 'No se pudo leer el documento: revisalo a mano.' : ['received', 'processing'].includes(s) ? 'Leyendo el documento… en un momento aparece todo.'
+    : actual === -1 ? '¡Listo! Esta OC ya está cargada en Worknet.' : items[actual].detalle ?? items[actual].t;
+  return <div className="rounded-xl border-2 border-teal-500/60 bg-teal-500/5 p-4">
+    <p className="text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">Qué tenés que hacer ahora</p>
+    <p className={`mt-1 text-lg font-bold ${strong}`}>{titulo}</p>
+    {actual >= 0 && <div className="mt-3">{items[actual].boton}</div>}
+    {accion.isError && <p className="mt-2 text-sm text-rose-500">{(accion.error as Error).message}</p>}
+    <ol className="mt-4 grid gap-1 text-sm sm:grid-cols-2">{items.map((x, i) => <li key={x.t} className={`flex items-center gap-2 ${i === actual ? `font-semibold ${strong}` : muted}`}>
+      {x.hecho ? <CheckCircle2 size={16} className="text-emerald-500" /> : i === actual ? <ArrowRight size={16} className="text-teal-500" /> : <Circle size={16} className="text-slate-400" />}{i + 1}. {x.t}</li>)}</ol>
+  </div>;
+}
+
 function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
   const v = useQuery({ queryKey: ['vista', id], queryFn: () => api<Vista>(`/expo/ordenes/${id}/vista`), refetchInterval: 15000 });
   const p = useQuery({ queryKey: ['pasos', id], queryFn: () => api<{ pasos: Paso[] }>(`/expo/ordenes/${id}/pasos`), refetchInterval: 15000 });
@@ -304,14 +363,14 @@ function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
       {!d ? <div className={muted}>Cargando…</div> : <div className="space-y-5">
         <div><h2 className={`pr-8 text-xl font-bold ${strong}`}>{d.orden.order_number || 'OC sin número'} · {d.orden.client || 'Cliente sin identificar'}</h2>
           <p className={`text-sm ${muted}`}>{d.orden.mercado} · recibida {fechaHora(d.orden.received_at)} · {d.orden.formato}</p></div>
-        {d.correo && <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm dark:border-[#1f2f3a] dark:bg-[#0b141b]">
-          <div><span className={muted}>De:</span> {d.correo.de ?? '—'}</div><div><span className={muted}>Asunto:</span> {d.correo.asunto ?? '—'}</div>
+        <ProximoPaso id={id} d={d} />
+        {d.correo && <details className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm dark:border-[#1f2f3a] dark:bg-[#0b141b]">
+          <summary className="cursor-pointer font-semibold">Correo: {d.correo.asunto ?? '—'}</summary>
+          <div className="mt-2"><span className={muted}>De:</span> {d.correo.de ?? '—'}</div>
           {d.correo.adjuntos.length > 0 && <div><span className={muted}>Adjunto:</span> {d.correo.adjuntos.join(', ')}</div>}
-          {d.correo.texto && <p className="mt-3 max-h-40 overflow-y-auto whitespace-pre-line border-t border-slate-200 pt-3 dark:border-[#1f2f3a]">{d.correo.texto}</p>}</div>}
-        <ul className="space-y-1.5 text-sm">{(p.data?.pasos ?? []).map((x, i) => <li key={i} className="flex items-start gap-2">{icono(x.estado)}<span><span className={x.estado === 'en_curso' ? 'font-semibold text-amber-500' : ''}>{x.paso}</span> <span className={muted}>· {x.detalle}</span></span></li>)}</ul>
-        <ConsultarLoyal id={id} />
-        <div>
-          <h3 className={`mb-2 font-semibold ${strong}`}>Extracción</h3>
+          {d.correo.texto && <p className="mt-3 max-h-40 overflow-y-auto whitespace-pre-line border-t border-slate-200 pt-3 dark:border-[#1f2f3a]">{d.correo.texto}</p>}</details>}
+        <div id="productos" className="scroll-mt-4">
+          <h3 className={`mb-2 font-semibold ${strong}`}>Productos</h3>
           {sinCodigo > 0 && <p className="mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-600 dark:text-amber-400">
             {sinCodigo === 1 ? 'Una línea no tiene' : `${sinCodigo} líneas no tienen`} código Worknet seguro: elegí la opción correcta o escribí el código. Queda aprendido y en el próximo pedido de este cliente se completa solo.</p>}
           <div className="overflow-x-auto"><table className="w-full text-sm">
@@ -331,10 +390,12 @@ function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
           {!d.lineas.length && <p className={`text-sm ${muted}`}>Todavía no se extrajeron líneas (el documento se está leyendo).</p>}
           <div className="mt-3 flex justify-between border-t border-slate-200 pt-3 text-sm font-semibold dark:border-[#1f2f3a]"><span>Total</span><span>{usd(d.total, d.orden.moneda ?? 'US$')}</span></div>
         </div>
-        {d.lineas.length > 0 && <CsvDraftPreview orderId={id} editable={!['approved', 'csv_generated', 'completed'].includes(d.orden.status)} />}
+        {d.lineas.length > 0 && <div id="csv" className="scroll-mt-4"><CsvDraftPreview orderId={id} editable={!['approved', 'csv_generated', 'completed'].includes(d.orden.status)} /></div>}
+        {/* Historial técnico del agente: plegado, para quien lo quiera ver. */}
+        <details className="text-sm"><summary className={`cursor-pointer ${muted}`}>Historial del agente</summary>
+          <ul className="mt-2 space-y-1.5">{(p.data?.pasos ?? []).map((x, i) => <li key={i} className="flex items-start gap-2">{icono(x.estado)}<span><span className={x.estado === 'en_curso' ? 'font-semibold text-amber-500' : ''}>{x.paso}</span> <span className={muted}>· {x.detalle}</span></span></li>)}</ul></details>
         <div className="flex flex-wrap gap-2">
-          <Link to={`/ordenes/${id}`} className={accentBtn}><ExternalLink size={15} />Revisar, corregir y aprobar</Link>
-          {d.lineas.length > 0 && <a href={`/api/orders/${id}/csv-draft`} className={ghostBtn}><Download size={15} />Borrador CSV Worknet</a>}
+          <Link to={`/ordenes/${id}`} className={ghostBtn}><ExternalLink size={15} />Más opciones de la OC</Link>
         </div>
         <p className={`text-xs ${muted}`}>Ninguna OC llega a Worknet sin que una persona la apruebe y cargue el CSV. El agente solo lee: no envía correos, no modifica Loyal ni escribe en el ERP.</p>
       </div>}

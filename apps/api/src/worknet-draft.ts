@@ -106,7 +106,7 @@ export async function borradorWorknet(env: Bindings, orderId: string): Promise<B
   const draft = buildWorknetDraft({
     orderNumber: o.order_number, receivedAt: o.received_at, issuedAt: fechaPo, today: new Date().toISOString().slice(0, 10),
     observations: o.notes || (typeof ext.observations === 'string' ? ext.observations.slice(0, 250) : null), client: cliente.perfil,
-    requestedLoadAt: iso(ext.requestedLoadAt), incoterm: typeof ext.incoterm === 'string' && /^[A-Z]{3}$/i.test(ext.incoterm.trim()) ? ext.incoterm : null,
+    requestedLoadAt: iso(ext.requestedLoadAt), incoterm: typeof ext.incoterm === 'string' && ['FCA', 'FOB', 'EXW'].includes(ext.incoterm.trim().toUpperCase()) ? ext.incoterm.trim().toUpperCase() : null,
     priceListCode: listaDashboard, edits: ajustes,
     lines: lineas.map((l) => {
       const p = productos.get(l.sku.trim());

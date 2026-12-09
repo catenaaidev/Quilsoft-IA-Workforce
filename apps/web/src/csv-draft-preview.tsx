@@ -10,8 +10,8 @@ type Draft = { source: string; format?: 'worknet-22' | 'mapping'; columns: strin
 const DE_LA_OC = new Set([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 20]);
 /** Código, cajas y precio se guardan en la línea de la OC (el código queda aprendido para el cliente). */
 const DE_LA_LINEA = new Set([10, 12, 13]);
-/** Incoterms que se cargan en Worknet. [DATO FALTANTE]: falta confirmar la tercera opción. */
-const INCOTERMS = ['FCA', 'FOB'];
+/** Incoterms que se cargan en Worknet. */
+const INCOTERMS = ['FCA', 'FOB', 'EXW'];
 const AYUDA: Record<number, string> = {
   1: 'Igual o posterior a la Fecha PO', 2: 'Cuando el cliente mandó la OC', 5: 'Cliente final', 6: 'A mano si hace falta', 7: 'Del Dashboard Reporte de Ventas ME',
   8: 'Algunos productos pueden no tenerlo', 10: 'Código Worknet: queda aprendido para el próximo pedido del cliente', 12: 'Entero mayor a 0', 13: 'Decimal con coma (ej.: 24,85)', 11: '77 (Vista Flores) o 15 (Junín)', 14: 'A mano por ahora', 15: 'Cajas ÷ cajas por pallet (6 bot. = 140, 12 bot. = 70)',

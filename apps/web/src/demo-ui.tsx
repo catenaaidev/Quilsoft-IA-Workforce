@@ -250,7 +250,7 @@ export function OrdenesPage() {
     <div className="mb-3 flex flex-wrap items-center gap-2">
       {mios.size > 0 && <div className="inline-flex rounded-lg border border-slate-300 p-0.5 dark:border-[#2a3c49]">{([[true, 'Mis OC'], [false, 'Todas las OC']] as const).map(([v, t]) =>
         <button key={t} type="button" onClick={() => setSoloMias(v)} className={`rounded-md px-3 py-1.5 text-sm font-semibold ${verMias === v ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : muted}`}>{t}</button>)}</div>}
-      {mis.isSuccess && <button type="button" className={`text-sm underline decoration-dotted ${muted}`} onClick={() => setEditarMis(!editarMis)}>{mios.size ? `Mis clientes (${mios.size})` : 'Elegir mis clientes'}</button>}
+      {mis.isSuccess && !editarMis && (mios.size > 0 || soloMias !== null) && <button type="button" className={`text-sm underline decoration-dotted ${muted}`} onClick={() => setEditarMis(!editarMis)}>{mios.size ? `Mis clientes (${mios.size})` : 'Elegir mis clientes'}</button>}
     </div>
     <div className="mb-4 flex flex-wrap items-center gap-2">
       {([['todas', `Todas (${todas.length})`], ['procesadas', `Procesadas (${nProc})`], ['bloqueadas', `Bloqueadas (${nBloq})`]] as const).map(([k, t]) =>

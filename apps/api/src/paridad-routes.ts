@@ -9,8 +9,8 @@ import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
 import { loyalConfigurado } from './loyal';
 
-/** Incoterms que se cargan en Worknet (desplegable del borrador). [DATO FALTANTE]: falta confirmar la tercera opción. */
-export const INCOTERMS = ['FCA', 'FOB'] as const;
+/** Incoterms que se cargan en Worknet (desplegable del borrador). */
+export const INCOTERMS = ['FCA', 'FOB', 'EXW'] as const;
 
 /**
  * Pantallas de resumen, fichas técnicas, rutinas, ahorro e impacto. Todo se calcula con datos

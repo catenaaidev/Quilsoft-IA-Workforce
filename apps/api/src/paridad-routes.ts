@@ -135,9 +135,9 @@ routes.get('/expo/ordenes-datos', async (c) => {
 routes.get('/expo/loyal/explorar', async (c) => {
   try {
     requirePermission(c.get('actor'), 'loyal.explore'); // solo admin ('*')
-    const q = z.object({ q: z.string().trim().min(1).max(60), start: z.coerce.number().int().min(0).max(100000).default(0), length: z.coerce.number().int().min(1).max(200).default(50) })
-      .parse({ q: c.req.query('q'), start: c.req.query('start') ?? undefined, length: c.req.query('length') ?? undefined });
-    const r = await explorarCatalogoQms(c.env, q.q, q.start, q.length);
+    const q = z.object({ q: z.string().trim().min(1).max(60), start: z.coerce.number().int().min(0).max(100000).default(0), length: z.coerce.number().int().min(1).max(200).default(50), variante: z.coerce.number().int().min(0).max(6).default(0) })
+      .parse({ q: c.req.query('q'), start: c.req.query('start') ?? undefined, length: c.req.query('length') ?? undefined, variante: c.req.query('variante') ?? undefined });
+    const r = await explorarCatalogoQms(c.env, q.q, q.start, q.length, q.variante);
     await new Store(c.env).audit(c.get('actor').subject, 'loyal.explored', 'loyal', q.q, { start: q.start, length: q.length, ok: r.ok });
     return c.json(r);
   } catch (e) { return fail(c, e); }

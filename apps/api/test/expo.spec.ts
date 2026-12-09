@@ -243,6 +243,11 @@ describe('Borrador y CSV oficial Worknet', () => {
     expect((await put({ fila: 0, columna: 10, valor: 'no es un código' })).status).toBe(400);
     expect((await put({ fila: 0, columna: 12, valor: '0' })).status).toBe(400);
     expect((await put({ fila: -1, columna: 13, valor: '10' })).status).toBe(400);
+    // Incoterm: solo las opciones del desplegable.
+    expect((await put({ fila: -1, columna: 18, valor: 'CIF' })).status).toBe(400);
+    expect((await put({ fila: -1, columna: 18, valor: 'fca' })).status).toBe(200);
+    const inc = await (await app.request(`/api/orders/${id}/csv-draft?preview=1`, { headers: COOKIE }, env)).json() as any;
+    expect(inc.rows[0][18]).toBe('FCA');
     expect((await put({ fila: 0, columna: 10, valor: '284-24-407' })).status).toBe(200);
     expect((await put({ fila: 0, columna: 12, valor: '210' })).status).toBe(200);
     expect((await put({ fila: 0, columna: 13, valor: '66,7' })).status).toBe(200);

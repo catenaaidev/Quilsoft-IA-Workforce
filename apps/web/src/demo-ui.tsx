@@ -194,15 +194,45 @@ const etiquetaEstado: Record<string, [string, string]> = {
 };
 const Estado = ({ s }: { s: string }) => { const [t, c] = etiquetaEstado[s] ?? [s, '']; return <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${c}`}>{t}</span>; };
 
+type MisClientes = { mios: string[]; mercados: { mercado: string; otrosUsuarios: number }[] };
+
+/** Selector "Mis clientes": cada uno marca los mercados que atiende. Se guarda al tocar "Guardar". */
+function ElegirMisClientes({ datos, onClose }: { datos: MisClientes; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [sel, setSel] = useState(() => new Set(datos.mios)), [buscar, setBuscar] = useState('');
+  const guardar = useMutation({ mutationFn: () => api('/expo/mis-clientes', { method: 'PUT', body: JSON.stringify({ mercados: [...sel] }) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['mis-clientes'] }); onClose(); } });
+  const lista = datos.mercados.filter((m) => !buscar || m.mercado.toLowerCase().includes(buscar.toLowerCase()));
+  return <div className={`${card} mb-4 p-4`}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div><h3 className={`font-semibold ${strong}`}>Mis clientes</h3><p className={`text-sm ${muted}`}>Tocá los clientes que atendés. En "Mis OC" vas a ver solo esas (y las que todavía no tienen cliente identificado).</p></div>
+      <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar cliente…" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-[#24343f] dark:bg-[#111c25]" />
+    </div>
+    <div className="mt-3 flex max-h-64 flex-wrap gap-2 overflow-y-auto">{lista.map((m) => { const on = sel.has(m.mercado); return <button key={m.mercado} type="button" aria-pressed={on}
+      onClick={() => { const s = new Set(sel); if (on) s.delete(m.mercado); else s.add(m.mercado); setSel(s); }}
+      className={`rounded-full border px-3 py-1.5 text-sm ${on ? 'border-teal-500 bg-teal-500 font-semibold text-white dark:text-[#04201c]' : 'border-slate-300 dark:border-[#2a3c49]'}`}
+      title={m.otrosUsuarios ? `También lo tiene${m.otrosUsuarios > 1 ? 'n' : ''} ${m.otrosUsuarios} usuario${m.otrosUsuarios > 1 ? 's' : ''} más` : undefined}>
+      {on ? '✓ ' : ''}{m.mercado}{m.otrosUsuarios ? <span className="opacity-60"> · {m.otrosUsuarios}👤</span> : null}</button>; })}</div>
+    {guardar.isError && <p className="mt-2 text-sm text-rose-500">{(guardar.error as Error).message}</p>}
+    <div className="mt-3 flex gap-2"><button type="button" className={accentBtn} disabled={guardar.isPending} onClick={() => guardar.mutate()}>Guardar ({sel.size})</button><button type="button" className={ghostBtn} onClick={onClose}>Cancelar</button></div>
+  </div>;
+}
+
 export function OrdenesPage() {
   const [params] = useSearchParams();
+  const mis = useQuery({ queryKey: ['mis-clientes'], queryFn: () => api<MisClientes>('/expo/mis-clientes'), retry: false });
+  const [soloMias, setSoloMias] = useState<boolean | null>(null), [editarMis, setEditarMis] = useState(false);
+  const mios = new Set(mis.data?.mios ?? []);
+  // Por defecto "Mis OC" si el usuario ya eligió sus clientes.
+  const verMias = (soloMias ?? mios.size > 0) && mios.size > 0;
   const ordenes = useQuery({ queryKey: ['orders'], queryFn: () => api<Orden[]>('/orders'), refetchInterval: 20000 });
   const datos = useQuery({ queryKey: ['expo-ordenes-datos'], queryFn: () => api<Dato[]>('/expo/ordenes-datos'), refetchInterval: 20000 });
   const r = useResumen();
   const [tab, setTab] = useState<'todas' | 'procesadas' | 'bloqueadas'>(params.get('estado') === 'blocked' ? 'bloqueadas' : 'todas');
   const [q, setQ] = useState(params.get('q') ?? ''), [abierta, setAbierta] = useState<string | null>(null), [importar, setImportar] = useState(false);
   const mapa = useMemo(() => new Map((datos.data ?? []).map((d) => [d.id, d])), [datos.data]);
-  const todas = ordenes.data ?? [];
+  const esMia = (id: string) => { const m = mapa.get(id)?.mercado; return !m || m === 'Sin identificar' || mios.has(m); };
+  const todas = (ordenes.data ?? []).filter((o) => !verMias || esMia(o.id));
   const filtradas = todas.filter((o) => (tab === 'todas' || (tab === 'bloqueadas' ? o.status === 'blocked' : ['review', 'approved', 'csv_generated', 'completed'].includes(o.status)))
     && (!q || [o.orderNumber, o.client, mapa.get(o.id)?.mercado, ...(mapa.get(o.id)?.frenadaPor ?? []).map((f) => f.sku)].some((x) => x?.toLowerCase().includes(q.toLowerCase()))));
   // En "Bloqueadas", primero las que llevan más tiempo frenadas.
@@ -212,6 +242,16 @@ export function OrdenesPage() {
     <Titulo titulo="Órdenes de compra" sub={`${todas.length} recibidas · ${nProc} procesadas · ${nBloq} bloqueadas · llegan a exportorders@catenazapata.com`}
       accion={<button className={accentBtn} onClick={() => setImportar(!importar)}><Inbox size={16} />Importar correo</button>} />
     {importar && <ImportarCorreo />}
+    {(editarMis || (mis.isSuccess && mios.size === 0 && soloMias === null)) && mis.data && (editarMis
+      ? <ElegirMisClientes datos={mis.data} onClose={() => setEditarMis(false)} />
+      : <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-500/40 bg-teal-500/10 px-4 py-3 text-sm">
+        <span>¿Qué clientes atendés? Elegilos una vez y vas a ver solo tus OC.</span>
+        <span className="flex gap-2"><button type="button" className={accentBtn} onClick={() => setEditarMis(true)}>Elegir mis clientes</button><button type="button" className={ghostBtn} onClick={() => setSoloMias(false)}>Ahora no</button></span></div>)}
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      {mios.size > 0 && <div className="inline-flex rounded-lg border border-slate-300 p-0.5 dark:border-[#2a3c49]">{([[true, 'Mis OC'], [false, 'Todas las OC']] as const).map(([v, t]) =>
+        <button key={t} type="button" onClick={() => setSoloMias(v)} className={`rounded-md px-3 py-1.5 text-sm font-semibold ${verMias === v ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : muted}`}>{t}</button>)}</div>}
+      {mis.isSuccess && <button type="button" className={`text-sm underline decoration-dotted ${muted}`} onClick={() => setEditarMis(!editarMis)}>{mios.size ? `Mis clientes (${mios.size})` : 'Elegir mis clientes'}</button>}
+    </div>
     <div className="mb-4 flex flex-wrap items-center gap-2">
       {([['todas', `Todas (${todas.length})`], ['procesadas', `Procesadas (${nProc})`], ['bloqueadas', `Bloqueadas (${nBloq})`]] as const).map(([k, t]) =>
         <button key={k} onClick={() => setTab(k)} className={`rounded-lg px-3.5 py-2 text-sm font-semibold ${tab === k ? 'bg-teal-500 text-white dark:bg-teal-400 dark:text-[#04201c]' : 'text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-[#162430]'}`}>{t}</button>)}
@@ -239,6 +279,7 @@ export function OrdenesPage() {
 type Vista = {
   orden: { id: string; order_number: string | null; client: string | null; received_at: string; status: string; mercado: string; formato: string; valor: number | null; moneda: string | null };
   correo: { de: string | null; asunto: string | null; fecha: string | null; adjuntos: string[]; texto: string } | null;
+  documentos?: { id: string; mime_type: string; original_filename: string }[];
   total: number;
   lineas: { id: string; productoOc: string; codigoOc: string | null; codigo: string; sugerido: string | null; confianza: number | null; motivo: string | null; candidatos: { codigo: string; producto: string }[]; productoWorknet: string | null; cosecha: string | null; cajas: number; precio: number | null; moneda: string | null; origenPrecio: string | null; estado: string; estadoLoyal?: string | null }[];
 };
@@ -295,6 +336,37 @@ function ElegirCodigo({ orderId, lineId, candidatos }: { orderId: string; lineId
     </form>
     {m.isError && <p className="text-[11px] text-rose-500">{String((m.error as Error)?.message ?? m.error)}</p>}
     {m.data?.aviso && <p className="text-[11px] text-amber-500">{m.data.aviso}</p>}
+  </div>;
+}
+
+/**
+ * Botón "Ver la OC original": PDF e imágenes se abren en otra pestaña (como blob de la app, así el visor
+ * de PDF del navegador funciona); TXT/CSV se muestran acá mismo; Excel/Word se descargan.
+ */
+function VerOriginal({ docs }: { docs: NonNullable<Vista['documentos']> }) {
+  const [texto, setTexto] = useState<{ nombre: string; t: string } | null>(null), [error, setError] = useState('');
+  const abrir = async (doc: (typeof docs)[number]) => {
+    setError('');
+    try {
+      const r = await fetch(`/api/documents/${doc.id}/original`, { credentials: 'include' });
+      if (!r.ok) throw new Error();
+      const blob = await r.blob();
+      if (/^text\//.test(doc.mime_type) || /\.(txt|csv)$/i.test(doc.original_filename)) { setTexto({ nombre: doc.original_filename, t: await blob.text() }); return; }
+      const url = URL.createObjectURL(new Blob([blob], { type: doc.mime_type }));
+      // Solo PDF e imágenes rasterizadas (nunca SVG/HTML: correrían con la sesión de la app).
+      if (['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(doc.mime_type)) window.open(url, '_blank', 'noopener');
+      else Object.assign(document.createElement('a'), { href: url, download: doc.original_filename }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch { setError('No se pudo abrir el archivo. Probá de nuevo.'); }
+  };
+  if (!docs.length) return null;
+  return <div>
+    <div className="flex flex-wrap gap-2">{docs.map((x) => <button key={x.id} type="button" onClick={() => abrir(x)} className={ghostBtn} title={x.original_filename}>
+      <FileSpreadsheet size={15} />Ver la OC original{docs.length > 1 ? `: ${x.original_filename.slice(0, 30)}` : ''}</button>)}</div>
+    {error && <p className="mt-1 text-sm text-rose-500">{error}</p>}
+    {texto && <div className="mt-2 rounded-xl border border-slate-200 dark:border-[#1f2f3a]">
+      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2 text-sm font-semibold dark:border-[#1f2f3a]">{texto.nombre}<button type="button" onClick={() => setTexto(null)} aria-label="Cerrar"><X size={16} /></button></div>
+      <pre className="max-h-96 overflow-auto p-3 text-xs leading-relaxed">{texto.t}</pre></div>}
   </div>;
 }
 
@@ -373,9 +445,9 @@ function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
           {d.correo.adjuntos.length > 0 && <div><span className={muted}>Adjunto:</span> {d.correo.adjuntos.join(', ')}</div>}
           {d.correo.texto && <p className="mt-3 max-h-40 overflow-y-auto whitespace-pre-line border-t border-slate-200 pt-3 dark:border-[#1f2f3a]">{d.correo.texto}</p>}</details>}
         <div id="productos" className="scroll-mt-4">
-          <h3 className={`mb-2 font-semibold ${strong}`}>Productos</h3>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className={`font-semibold ${strong}`}>Productos</h3><VerOriginal docs={d.documentos ?? []} /></div>
           {sinCodigo > 0 && <p className="mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-600 dark:text-amber-400">
-            {sinCodigo === 1 ? 'Una línea no tiene' : `${sinCodigo} líneas no tienen`} código Worknet seguro: elegí la opción correcta o escribí el código. Queda aprendido y en el próximo pedido de este cliente se completa solo.</p>}
+            {sinCodigo === 1 ? 'Una línea no tiene' : `${sinCodigo} líneas no tienen`} código Worknet seguro: compará con la OC original (botón de arriba) y elegí la opción correcta o escribí el código. Queda aprendido y en el próximo pedido de este cliente se completa solo.</p>}
           <div className="overflow-x-auto"><table className="w-full text-sm">
             <thead><tr className={`text-left text-[11px] uppercase tracking-wider ${muted}`}>{['Producto en la OC', 'Código Worknet', 'Conf.', 'Cosecha', 'Cajas', 'Precio', 'Estado'].map((h) => <th key={h} className="px-2 py-2 font-semibold">{h}</th>)}</tr></thead>
             <tbody>{d.lineas.map((l) => { const [t, c] = estadoLinea[l.estado] ?? [l.estado, '']; const conf = l.confianza === null ? null : Math.round(l.confianza * 100); return <tr key={l.id} className="border-t border-slate-100 align-top dark:border-[#1c2b36]">

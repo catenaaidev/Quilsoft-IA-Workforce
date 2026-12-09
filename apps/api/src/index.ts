@@ -1,6 +1,7 @@
 import app from './app';
 import { pollCorporateMailbox } from './graph';
-import { synchronizeLoyal } from './loyal-sync';
+import { synchronizeLoyal, tocaRevisarLoyal } from './loyal-sync';
+import { sincronizarCatalogoLoyal } from './loyal-catalogo';
 import { processDocument } from './processing';
 import { recibirCorreoReenviado } from './recibir-correo';
 import type { Bindings } from './types';
@@ -35,7 +36,10 @@ export default {
  },
  async scheduled(_event:ScheduledEvent,env:Bindings,ctx:ExecutionContext) {
   if(env.GRAPH_TENANT_ID&&env.GRAPH_CLIENT_ID&&env.GRAPH_CLIENT_SECRET&&env.GRAPH_MAILBOX)ctx.waitUntil(pollCorporateMailbox(env));
-  // Cron checks mail every minute. Loyal is checked only once every four hours.
-  if(new Date().getUTCHours()%4===0&&new Date().getUTCMinutes()===0)ctx.waitUntil(synchronizeLoyal(env));
+  // Cron checks mail every minute. Loyal: every 30 min on working hours (AR), every 4 h otherwise. Catalog: nightly.
+  const ahora=new Date();
+  if(tocaRevisarLoyal(ahora))ctx.waitUntil(synchronizeLoyal(env));
+  // Catalog walk in chunks: every minute between 06:00 and 06:59 UTC (03 AR) until done; no-op once finished.
+  if(ahora.getUTCHours()===6)ctx.waitUntil(sincronizarCatalogoLoyal(env).catch(()=>null));
  }
 };

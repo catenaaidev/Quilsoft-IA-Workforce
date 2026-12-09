@@ -395,7 +395,7 @@ function ProximoPaso({ id, d }: { id: string; d: Vista }) {
     { t: 'Códigos de producto', hecho: cerrada || sinCodigo === 0, detalle: sinCodigo ? `Elegí el código Worknet de ${plural(sinCodigo, 'producto', 'productos')} (queda aprendido para la próxima).` : undefined, boton: btn('Ir a los productos', () => ir('productos')) },
     { t: 'Datos del CSV', hecho: cerrada || (csv.isSuccess && faltan === 0), detalle: faltan ? `Completá ${plural(faltan, 'dato', 'datos')} en amarillo del CSV.` : undefined, boton: btn('Ir al CSV', () => ir('csv')) },
     { t: 'Fichas técnicas en Loyal', hecho: cerrada || fichas.length === 0,
-      detalle: fichas.length ? `Esperando que ${fichas.length === 1 ? 'esté "Cumplida" la ficha de' : 'estén "Cumplida" las fichas de'} ${fichas.map((l) => l.codigo).join(', ')}. Se revisa sola cada pocos minutos.` : undefined,
+      detalle: fichas.length ? `Esperando que ${fichas.length === 1 ? 'esté "Cumplida" la ficha de' : 'estén "Cumplida" las fichas de'} ${fichas.map((l) => l.codigo).join(', ')}. Se revisa sola cada 30 min en horario laboral.` : undefined,
       boton: btn('Consultar Loyal ahora', () => accion.mutate({ path: `/orders/${id}/check-loyal` }), false) },
     { t: 'Aprobación', hecho: cerrada, detalle: sugeridos ? `Revisá los ${sugeridos} datos en naranja del CSV (son sugerencias) y aprobá.` : 'Todo listo: revisá el CSV y aprobá.',
       // Si quedó "bloqueada" aunque las fichas ya estén, primero se vuelve a consultar Loyal (eso la desbloquea).

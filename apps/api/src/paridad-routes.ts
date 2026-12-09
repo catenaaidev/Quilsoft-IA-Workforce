@@ -8,6 +8,8 @@ import { CODIGO_WORKNET as CODIGO_WORKNET_ESTRICTO, explorarCatalogoQms } from '
 import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
 import { loyalConfigurado } from './loyal';
+import { synchronizeLoyal, proximaRevisionLoyal } from './loyal-sync';
+import { sincronizarCatalogoLoyal } from './loyal-catalogo';
 
 /** Incoterms que se cargan en Worknet (desplegable del borrador). */
 export const INCOTERMS = ['FCA', 'FOB', 'EXW'] as const;
@@ -196,7 +198,7 @@ routes.get('/expo/ahorro', async (c) => {
 const textoAccion: Record<string, string> = {
   'email.imported_manually': 'Correo importado', 'graph.message_received': 'Correo recibido del buzón', 'order.line_corrected': 'Línea corregida',
   'order.approved': 'OC aprobada', 'csv.generated': 'CSV generado', 'csv.draft_downloaded': 'Borrador CSV descargado', 'erp.manual_upload_confirmed': 'Carga manual confirmada',
-  'loyal.checked': 'Consulta a Loyal', 'loyal.scheduled_check': 'Revalidación de Loyal', 'ficha.stage_changed': 'Ficha cambió de etapa', 'ficha.design_requested': 'Pedido a Diseño registrado',
+  'loyal.checked': 'Consulta a Loyal', 'loyal.scheduled_check': 'Revalidación de Loyal', 'loyal.sync_run': 'Revalidación de Loyal', 'loyal.order_unblocked': 'OC desbloqueada: fichas Cumplida en Loyal', 'loyal.order_blocked': 'OC bloqueada por una ficha en Loyal', 'loyal.catalog_synced': 'Catálogo de fichas de Loyal actualizado', 'ficha.stage_changed': 'Ficha cambió de etapa', 'ficha.design_requested': 'Pedido a Diseño registrado',
   'worknet.history_imported': 'Historial Worknet cargado', 'ai.budget_updated': 'Presupuesto de IA modificado', 'settings.updated': 'Ajuste modificado',
   'csv.draft_prepared': 'Borrador CSV preparado', 'csv.draft_failed': 'No se pudo preparar el borrador',
   'document.extracted': 'Documento leído', 'document.uploaded': 'Documento adjuntado', 'document.retry_requested': 'Reproceso pedido', 'email.original_archived': 'Correo original archivado',
@@ -510,10 +512,39 @@ routes.get('/expo/fichas', async (c) => {
       return { ...f, dias_en_etapa: dias, fuera_sla: sla !== null && f.stage !== 'completa' && dias > sla };
     });
     const abiertas = fichas.filter((f) => f.stage !== 'completa');
+    const ult = await c.env.DB.prepare(`SELECT occurred_at FROM audit_events WHERE action IN ('loyal.sync_run','loyal.scheduled_check') ORDER BY occurred_at DESC LIMIT 1`).first<{ occurred_at: string }>().catch(() => null);
     return c.json({
       kpis: { abiertas: abiertas.length, fueraSla: sla === null ? null : abiertas.filter((f) => f.fuera_sla).length, slaDias: sla, completas: fichas.length - abiertas.length, ocAfectadas: abiertas.reduce((s, f) => s + Number(f.oc_afectadas ?? 0), 0) },
       creadasAhora: creadas, etapas: ETAPAS, fichas,
+      loyal: { configurado: loyalConfigurado(c.env), ultimaRevision: ult?.occurred_at ?? null, proximaRevision: proximaRevisionLoyal(new Date()) },
     });
+  } catch (e) { return fail(c, e); }
+});
+
+/** Catálogo de fichas de Loyal: resumen (todos) y recorrido a demanda por tramos (solo administradores). */
+routes.get('/expo/loyal/catalogo', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'orders.read');
+    const [n, ult] = await Promise.all([
+      c.env.DB.prepare('SELECT COUNT(*) total, SUM(cumplida) cumplidas, COUNT(DISTINCT sufijo_cliente) clientes FROM catalogo_loyal').first<{ total: number; cumplidas: number | null; clientes: number }>().catch(() => null),
+      c.env.DB.prepare('SELECT inicio, fin, paginas, fichas, error FROM catalogo_loyal_corridas ORDER BY inicio DESC LIMIT 1').first<any>().catch(() => null),
+    ]);
+    return c.json({ total: Number(n?.total ?? 0), cumplidas: Number(n?.cumplidas ?? 0), clientes: Number(n?.clientes ?? 0), ultimaCorrida: ult ?? null });
+  } catch (e) { return fail(c, e); }
+});
+routes.post('/expo/loyal/catalogo/actualizar', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'loyal.catalog'); // solo admin ('*')
+    return c.json(await sincronizarCatalogoLoyal(c.env, { forzar: true, maxPaginas: 6, actor: c.get('actor').subject }));
+  } catch (e) { return fail(c, e); }
+});
+
+/** Botón "Actualizar estados desde Loyal": revalida ya (SOLO LECTURA). Desbloquea OC y completa fichas "Cumplida". */
+routes.post('/expo/loyal/actualizar', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'orders.write');
+    await sincronizarFichas(c.env, 'system');
+    return c.json(await synchronizeLoyal(c.env, c.get('actor').subject, 'manual'));
   } catch (e) { return fail(c, e); }
 });
 
@@ -593,18 +624,17 @@ routes.get('/expo/rutinas', async (c) => {
       env.DB.prepare(`SELECT COUNT(*) n, SUM(CASE WHEN result='error' THEN 1 ELSE 0 END) err FROM mail_poll_runs WHERE started_at >= ?`).bind(new Date(Date.now() - 86400000).toISOString()).first<any>().catch(() => null),
       env.DB.prepare(`SELECT created_at, status, error FROM executions WHERE agent_slug = 'purchase-orders' ORDER BY created_at DESC LIMIT 1`).first<any>(),
       env.DB.prepare(`SELECT COUNT(*) n, SUM(CASE WHEN status='error' THEN 1 ELSE 0 END) err FROM executions WHERE agent_slug = 'purchase-orders' AND created_at >= datetime('now','-1 day')`).first<any>(),
-      env.DB.prepare(`SELECT occurred_at FROM audit_events WHERE action = 'loyal.scheduled_check' ORDER BY occurred_at DESC LIMIT 1`).first<any>(),
+      env.DB.prepare(`SELECT occurred_at FROM audit_events WHERE action IN ('loyal.sync_run','loyal.scheduled_check') ORDER BY occurred_at DESC LIMIT 1`).first<any>(),
       env.DB.prepare(`SELECT occurred_at FROM audit_events WHERE action = 'email.imported_manually' ORDER BY occurred_at DESC LIMIT 1`).first<any>(),
     ]);
     const ahora = new Date();
     const proxMinuto = new Date(Math.ceil((ahora.getTime() + 1) / 60000) * 60000).toISOString();
-    const prox4h = (() => { const d = new Date(ahora); d.setUTCMinutes(0, 0, 0); do d.setUTCHours(d.getUTCHours() + 1); while (d.getUTCHours() % 4 !== 0); return d.toISOString(); })();
     return c.json([
       { id: 'buzon', nombre: fuente === 'outlook' ? 'Lector de Outlook (buzón exportorders)' : 'Lectura del buzón exportorders', agente: 'Órdenes de compra', frecuencia: fuente === 'outlook' ? 'Cada 2 minutos, mientras la PC y Outlook estén abiertos' : 'Cada minuto', ultima: buzon?.started_at ?? null, proxima: fuente === 'graph' ? proxMinuto : null,
         estado: !graph ? 'pendiente' : buzon?.result === 'error' ? 'error' : buzon ? 'ok' : 'sin_corridas', detalle: !graph ? 'Sin lectura automática: falta el permiso de Microsoft Graph (IT) o instalar el lector de Outlook. Mientras tanto: Importar correo.' : `${Number(buzon24?.n ?? 0)} lecturas en 24 h, ${Number(buzon24?.err ?? 0)} con error`, error: buzon?.error ?? null },
       { id: 'procesamiento', nombre: 'Lectura y extracción de documentos', agente: 'Órdenes de compra', frecuencia: 'Al llegar cada documento (cola)', ultima: proc?.created_at ?? null, proxima: null,
         estado: proc?.status === 'error' ? 'revisar' : proc ? 'ok' : 'sin_corridas', detalle: `${Number(proc24?.n ?? 0)} documentos en 24 h, ${Number(proc24?.err ?? 0)} con error`, error: proc?.error ?? null },
-      { id: 'loyal', nombre: 'Revalidación de fichas en Loyal', agente: 'Órdenes de compra', frecuencia: 'Cada 4 horas', ultima: loyalUlt?.occurred_at ?? null, proxima: loyal ? prox4h : null,
+      { id: 'loyal', nombre: 'Revalidación de fichas en Loyal', agente: 'Órdenes de compra', frecuencia: 'Cada 30 min (lun a vie, 8 a 19 h); cada 4 h el resto', ultima: loyalUlt?.occurred_at ?? null, proxima: loyal ? proximaRevisionLoyal(ahora) : null,
         estado: loyal ? (loyalUlt ? 'ok' : 'sin_corridas') : 'pendiente', detalle: loyal ? 'Solo lectura; si no responde, la OC queda bloqueada' : 'Falta la API oficial de Loyal (IT / proveedor)', error: null },
       { id: 'importacion', nombre: 'Importación manual de correos', agente: 'Órdenes de compra', frecuencia: 'A demanda', ultima: imp?.occurred_at ?? null, proxima: null,
         estado: 'ok', detalle: 'Arrastrar el correo (.eml) o el adjunto desde el Panel u Órdenes', error: null },

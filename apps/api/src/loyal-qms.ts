@@ -93,12 +93,43 @@ async function iniciarSesion(env: Bindings, base: string): Promise<string> {
   return cookie;
 }
 
-async function buscar(base: string, cookie: string, codigo: string): Promise<Response> {
+async function buscar(base: string, cookie: string, codigo: string, start = 0, length = 50): Promise<Response> {
   return fetch(`${base}/rest/search/simpleSearch`, {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS),
     headers: { 'content-type': 'application/json', accept: 'application/json', cookie },
-    body: JSON.stringify({ draw: 1, start: 0, length: 50, search: codigo, total: 0 }),
+    body: JSON.stringify({ draw: 1, start, length, search: codigo, total: 0 }),
   });
+}
+
+/**
+ * Exploración de SOLO LECTURA del buscador de Loyal (para evaluar si sirve como catálogo de productos):
+ * devuelve el total que informa Loyal, las claves de la respuesta y las filas resumidas. No modifica nada.
+ */
+export async function explorarCatalogoQms(env: Bindings, texto: string, start = 0, length = 50) {
+  const base = baseSegura(env.LOYAL_QMS_URL || '');
+  if (!base || !env.LOYAL_QMS_USER || !env.LOYAL_QMS_PASSWORD) return { ok: false as const, motivo: 'Loyal QMS no está configurado' };
+  try {
+    for (let intento = 0; intento < 2; intento++) {
+      if (!sesion || sesion.base !== base || sesion.usuario !== env.LOYAL_QMS_USER || sesion.vence < Date.now() || intento > 0)
+        sesion = { base, usuario: env.LOYAL_QMS_USER!, cookie: await iniciarSesion(env, base), vence: Date.now() + SESION_MS };
+      const res = await buscar(base, sesion.cookie, texto, start, length);
+      if (!(res.ok && (res.headers.get('content-type') || '').includes('json'))) { sesion = null; continue; }
+      const body = await res.json() as Record<string, unknown>;
+      const results = Array.isArray(body.results) ? body.results as Record<string, unknown>[] : [];
+      const lote = (body.batch ?? {}) as Record<string, unknown>;
+      const total = [lote.total, body.recordsTotal, body.recordsFiltered, body.total].find((v) => typeof v === 'number') ?? null;
+      const txt = (v: unknown) => (typeof v === 'string' ? v.slice(0, 200) : v == null ? null : String(v).slice(0, 200));
+      return {
+        ok: true as const, total, devueltas: results.length,
+        clavesRespuesta: Object.keys(body).slice(0, 30), clavesFila: results[0] ? Object.keys(results[0]).slice(0, 40) : [],
+        filas: results.map((x) => ({ codigo: txt(x.viewEngineCode ?? x.code), titulo: txt(x.title), formulario: txt(x.abstractFormName), estado: txt(x.state), estadoI18n: txt(x.status_i18n) })),
+      };
+    }
+    return { ok: false as const, motivo: 'Loyal QMS no devolvió datos' };
+  } catch (e) {
+    sesion = null;
+    return { ok: false as const, motivo: e instanceof LoginRechazado ? `Login rechazado (${e.message})` : 'No se pudo consultar Loyal QMS' };
+  }
 }
 
 type Resultado = { code?: unknown; viewEngineCode?: unknown; abstractFormName?: unknown; state?: unknown; status_i18n?: unknown; title?: unknown };

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkLoyal, loyalConfigurado } from '../src/loyal';
-import { interpretarBusqueda, _reiniciarSesionQms } from '../src/loyal-qms';
+import { interpretarBusqueda, _reiniciarSesionQms, explorarCatalogoQms } from '../src/loyal-qms';
 
 const BASE = 'https://loyal.prueba.example';
 const env: any = { APP_ENV: 'production', LOYAL_QMS_URL: BASE, LOYAL_QMS_USER: 'tecnico', LOYAL_QMS_PASSWORD: 'clave-de-prueba' };
@@ -35,6 +35,18 @@ describe('Loyal QMS: sesión y consultas', () => {
   const json = (b: unknown) => Response.json(b);
   // Pasos previos del navegador: login.jsp da la cookie inicial y la pantalla pide empresas y módulos.
   const previo = (url: string) => url.endsWith('/login.jsp') ? new Response('<html></html>', { headers: { 'set-cookie': 'JSESSIONID=previa; Path=/' } }) : url.includes('/rest/companies') ? json({ companies: [[1, 'BESA']] }) : null;
+
+  it('explorar el catálogo: solo búsquedas (lectura), con paginado y total del lote', async () => {
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      llamadas.push({ url, init });
+      const p = previo(url); if (p) return p;
+      return url.endsWith('/j_spring_security_check') ? login() : json({ ...busqueda([accion('341-26SC', 'Cumplida', 'comm.action.status.complete')]), batch: { current: 1, size: 20, total: 437 } });
+    });
+    const r = await explorarCatalogoQms(env, '-25-', 40, 20) as any;
+    expect(r).toMatchObject({ ok: true, total: 437, devueltas: 1, filas: [{ codigo: '341-26SC', titulo: 'Producto 341-26SC', estado: 'Cumplida' }] });
+    expect(JSON.parse(String(llamadas.at(-1)!.init!.body))).toMatchObject({ search: '-25-', start: 40, length: 20 });
+    expect(llamadas.filter((l) => l.init?.method === 'POST').map((l) => new URL(l.url).pathname)).toEqual(['/j_spring_security_check', '/rest/search/simpleSearch']);
+  });
 
   it('inicia sesión una vez, reutiliza la cookie y solo lee', async () => {
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {

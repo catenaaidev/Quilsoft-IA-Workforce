@@ -196,6 +196,27 @@ describe('Borrador y CSV oficial Worknet', () => {
     expect(csv.split('\r\n')[0].split(';')).toHaveLength(21);
     const hoy = new Date(), pi = `${hoy.getUTCDate()}/${hoy.getUTCMonth() + 1}/${hoy.getUTCFullYear()}`; // Fecha PI = hoy (≥ Fecha PO)
     expect(csv.split('\r\n')[1]).toBe(`TEST002P-1VF;${pi};20/11/2026;;999001EXP;511;45;43;10;285-24-407;77;140;76,4;10;2;2;1;FOB;70;1X40' ARMAR 2 PALLETS;`);
+    // El CSV aprobado queda como historial oficial para los próximos pedidos.
+    const fuente = env.DB.raw.prepare("SELECT id, filename FROM workforce_import_sources WHERE id LIKE 'app-%'").get() as any;
+    expect(fuente.filename).toContain('Aprobado en la app');
+    expect(env.DB.raw.prepare('SELECT COUNT(*) n FROM workforce_import_rows WHERE source_id = ?').get(fuente.id).n).toBe(1);
+  });
+
+  it('todo se edita desde el borrador: código (queda aprendido), cajas y precio van a la línea de la OC', async () => {
+    const id = await ordenProcesada();
+    const h = { ...COOKIE, origin: 'http://localhost', 'content-type': 'application/json' };
+    const put = (body: unknown) => app.request(`/api/expo/ordenes/${id}/borrador`, { method: 'PUT', headers: h, body: JSON.stringify(body) }, env);
+    expect((await put({ fila: 0, columna: 10, valor: 'no es un código' })).status).toBe(400);
+    expect((await put({ fila: 0, columna: 12, valor: '0' })).status).toBe(400);
+    expect((await put({ fila: -1, columna: 13, valor: '10' })).status).toBe(400);
+    expect((await put({ fila: 0, columna: 10, valor: '284-24-407' })).status).toBe(200);
+    expect((await put({ fila: 0, columna: 12, valor: '210' })).status).toBe(200);
+    expect((await put({ fila: 0, columna: 13, valor: '66,7' })).status).toBe(200);
+    const l = env.DB.raw.prepare('SELECT sku, quantity, unit_price FROM order_lines WHERE order_id = ?').get(id) as any;
+    expect(l).toMatchObject({ sku: '284-24-407', quantity: 210, unit_price: 66.7 });
+    expect(env.DB.raw.prepare('SELECT codigo_worknet FROM equivalencias_producto').get()).toEqual({ codigo_worknet: '284-24-407' });
+    const b = await (await app.request(`/api/orders/${id}/csv-draft?preview=1`, { headers: COOKIE }, env)).json() as any;
+    expect([b.rows[0][10], b.rows[0][12], b.rows[0][13]]).toEqual(['284-24-407', '210', '66,7']);
   });
 });
 

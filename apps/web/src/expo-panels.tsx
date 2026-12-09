@@ -157,8 +157,8 @@ export function FormatoWorknet() {
   </section>;
 }
 
-export const nombresOrigen: Record<string, string> = { oc: 'De la OC', historial: 'Historial oficial', regla: 'Regla del historial', persona: 'Corregido por una persona', pendiente: 'Pendiente' };
-const fondoOrigen: Record<string, string> = { historial: 'bg-sky-50', regla: 'bg-violet-50', persona: 'bg-green-50', pendiente: 'bg-amber-50 text-amber-700' };
+export const nombresOrigen: Record<string, string> = { oc: 'De la OC', historial: 'Historial oficial', regla: 'Regla del historial', sugerido: 'Sugerido (último del cliente): revisar', persona: 'Corregido por una persona', pendiente: 'Pendiente' };
+const fondoOrigen: Record<string, string> = { historial: 'bg-sky-50', regla: 'bg-violet-50', persona: 'bg-green-50', sugerido: 'bg-orange-100 text-orange-800', pendiente: 'bg-amber-50 text-amber-700' };
 export function celdaOrigen(origen?: string) { return origen ? fondoOrigen[origen] ?? '' : ''; }
 
 type ResultadoImportacion = { archivo: string; estado: 'creada' | 'duplicado' | 'sin_adjuntos_validos' | 'no_soportado' | 'error'; orderId?: string; asunto?: string; remitente?: string | null; adjuntos?: string[]; detalle?: string };

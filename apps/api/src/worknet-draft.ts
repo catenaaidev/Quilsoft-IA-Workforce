@@ -89,8 +89,17 @@ export async function borradorWorknet(env: Bindings, orderId: string): Promise<B
   const ajustes: Record<string, string> = {};
   try { for (const a of (await env.DB.prepare('SELECT fila, columna, valor FROM borrador_ajustes WHERE order_id = ?').bind(orderId).all<{ fila: number; columna: number; valor: string }>()).results ?? []) ajustes[`${a.fila < 0 ? '*' : a.fila}:${a.columna}`] = a.valor; }
   catch { /* antes de la migración 0010 */ }
+  // Datos de cabecera que trae la OC (fecha de carga, incoterm, observaciones): de la última extracción.
+  let ext: { requestedLoadAt?: string | null; incoterm?: string | null; observations?: string | null } = {};
+  try {
+    const e = await env.DB.prepare(`SELECT e.extraction FROM document_extractions e JOIN documents d ON d.id = e.document_id WHERE d.order_id = ? ORDER BY e.created_at DESC LIMIT 1`).bind(orderId).first<{ extraction: string }>();
+    if (e) ext = JSON.parse(e.extraction) ?? {};
+  } catch { /* sin extracción */ }
+  const iso = (v: unknown) => (typeof v === 'string' && /^d{4}-d{2}-d{2}/.test(v) ? v : null);
   const draft = buildWorknetDraft({
-    orderNumber: o.order_number, receivedAt: o.received_at, issuedAt: fechaPo, today: new Date().toISOString().slice(0, 10), observations: o.notes, client: cliente.perfil,
+    orderNumber: o.order_number, receivedAt: o.received_at, issuedAt: fechaPo, today: new Date().toISOString().slice(0, 10),
+    observations: o.notes || (typeof ext.observations === 'string' ? ext.observations.slice(0, 250) : null), client: cliente.perfil,
+    requestedLoadAt: iso(ext.requestedLoadAt), incoterm: typeof ext.incoterm === 'string' && /^[A-Z]{3}$/i.test(ext.incoterm.trim()) ? ext.incoterm : null,
     priceListCode: listaDashboard, edits: ajustes,
     lines: lineas.map((l) => {
       const p = productos.get(l.sku.trim());

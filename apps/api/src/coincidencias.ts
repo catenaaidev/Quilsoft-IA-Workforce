@@ -1,6 +1,7 @@
 import { coincidirProducto, sufijosCliente, CODIGO_WORKNET, type ProductoHistorial, type ClienteHistorial } from '@workforce/domain';
 import { Store } from './store';
 import { cargarHistorial } from './worknet-draft';
+import { fichasDelCliente } from './loyal-catalogo';
 import type { Bindings } from './types';
 
 /** Clave con la que se recuerda un producto del cliente: su código o texto, sin diferencias de mayúsculas ni espacios. */
@@ -31,6 +32,13 @@ export async function aplicarCoincidencias(env: Bindings, orderId: string): Prom
   const candidatos: ProductoHistorial[] = usados.length
     ? ((await env.DB.prepare(`SELECT codigo, sufijo, cosecha, producto, marca, variedad, ultimo_precio, moneda, veces, ultima_fecha, deposito FROM historial_productos WHERE sufijo IN (${usados.map(() => '?').join(',')})`).bind(...usados).all<ProductoHistorial>()).results ?? [])
     : [];
+
+  // Fichas de producto de Loyal del mismo cliente (catálogo nocturno): suman candidatos que el histórico no tiene,
+  // p. ej. productos nuevos. Su título trae producto y cosecha ("Alamos Chardonnay 2025 - Gallo Canada").
+  for (const s of usados) for (const f of await fichasDelCliente(env, s)) {
+    if (candidatos.some((c) => c.codigo === f.codigo)) continue;
+    candidatos.push({ codigo: f.codigo, sufijo: f.sufijo, cosecha: '20' + f.codigo.split('-')[1], producto: f.titulo, marca: null, variedad: null, ultimo_precio: null, moneda: null, veces: 0, ultima_fecha: null, deposito: null });
+  }
 
   let asignadas = 0;
   const votos = new Map<string, number>();

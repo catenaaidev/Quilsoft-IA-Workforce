@@ -81,13 +81,72 @@ export function PasosAgente({ orderId }: { orderId: string }) {
 }
 
 // ───────────────────────── Fichas técnicas
-type Ficha = { id: string; sku: string; client_code: string | null; product_name: string | null; stage: string; owner: string | null; stage_since: string; dias_en_etapa: number; fuera_sla: boolean; oc_afectadas: number };
+type Ficha = { id: string; sku: string; client_code: string | null; product_name: string | null; stage: string; loyal_state?: string | null; owner: string | null; stage_since: string; dias_en_etapa: number; fuera_sla: boolean; oc_afectadas: number };
 const nombreEtapa: Record<string, string> = { back_office: 'Back office', diseno: 'Diseño y Desarrollo', legales: 'Legales', insumos: 'Insumos', aprobacion: 'Aprobación', completa: 'Completa' };
+const haceCuanto = (s: string | null | undefined) => {
+  if (!s) return 'nunca';
+  const min = Math.max(0, Math.round((Date.now() - new Date(String(s).includes('T') || String(s).endsWith('Z') ? s : String(s).replace(' ', 'T') + 'Z').getTime()) / 60000));
+  return min < 1 ? 'recién' : min < 60 ? `hace ${min} min` : min < 1440 ? `hace ${Math.floor(min / 60)} h ${min % 60} min` : `hace ${Math.floor(min / 1440)} d`;
+};
+
+/** Botón "Actualizar estados desde Loyal" + cuándo fue la última consulta y cuándo es la próxima. Solo lee Loyal. */
+function ActualizarLoyal({ info }: { info?: { configurado: boolean; ultimaRevision: string | null; proximaRevision: string } }) {
+  const qc = useQueryClient();
+  const m = useMutation({
+    mutationFn: () => api<{ checked: number; desbloqueadas: string[]; bloqueadas: string[]; fichasCumplidas: string[]; consultadas: number; configured: boolean }>('/expo/loyal/actualizar', { method: 'POST' }),
+    onSettled: () => { for (const k of ['fichas', 'orders', 'expo-ordenes-datos', 'expo-resumen']) qc.invalidateQueries({ queryKey: [k] }); },
+  });
+  if (info && !info.configurado) return <span className="text-sm text-slate-500">Loyal no está conectado</span>;
+  const r = m.data;
+  return <div className="flex flex-col items-end gap-1 text-right">
+    <button type="button" className="btn-primary inline-flex items-center gap-2" disabled={m.isPending} onClick={() => m.mutate()}>
+      {m.isPending ? <><LoaderCircle size={16} className="animate-spin" />Consultando Loyal…</> : 'Actualizar estados desde Loyal'}</button>
+    <span className="text-xs text-slate-500">Última consulta: {haceCuanto(info?.ultimaRevision)} · se revisa sola cada 30 min (lun a vie, 8 a 19 h)</span>
+    {m.isError && <span className="text-sm text-red-700">{(m.error as Error).message}</span>}
+    {r && <span className="max-w-md text-sm text-emerald-700">
+      {r.fichasCumplidas.length || r.desbloqueadas.length
+        ? [r.fichasCumplidas.length ? `${r.fichasCumplidas.length} ficha${r.fichasCumplidas.length > 1 ? 's' : ''} pasaron a Cumplida (${r.fichasCumplidas.slice(0, 5).join(', ')})` : '', r.desbloqueadas.length ? `OC desbloqueadas: ${r.desbloqueadas.join(', ')}` : ''].filter(Boolean).join(' · ')
+        : `Sin cambios: se consultaron ${r.consultadas} fichas en Loyal.`}</span>}
+  </div>;
+}
+
+/** Catálogo de fichas de producto leído de Loyal (de noche). Un administrador puede recorrerlo ahora. */
+function CatalogoLoyal() {
+  const qc = useQueryClient();
+  const me = useQuery({ queryKey: ['me'], queryFn: () => api<{ actor: { role: string } }>('/me'), retry: false, staleTime: 60000 });
+  const cat = useQuery({ queryKey: ['catalogo-loyal'], queryFn: () => api<{ total: number; cumplidas: number; clientes: number; ultimaCorrida: { inicio: string; fin: string | null; paginas: number; fichas: number; error: string | null } | null }>('/expo/loyal/catalogo'), retry: false });
+  const [progreso, setProgreso] = useState<string | null>(null), [error, setError] = useState('');
+  const recorrer = async () => {
+    setError('');
+    try {
+      // Por tramos: cada llamada lee unas páginas; se repite hasta terminar (máx. ~40 vueltas).
+      for (let i = 0; i < 40; i++) {
+        const r = await api<{ ok: boolean; terminado: boolean; motivo?: string; corrida: { paginas: number; fichas: number } }>('/expo/loyal/catalogo/actualizar', { method: 'POST' });
+        if (!r.ok) throw new Error(r.motivo || 'Loyal no respondió');
+        setProgreso(`Leyendo Loyal… ${r.corrida.paginas} páginas, ${r.corrida.fichas} fichas de producto`);
+        if (r.terminado) break;
+      }
+    } catch (e) { setError((e as Error).message); }
+    setProgreso(null);
+    qc.invalidateQueries({ queryKey: ['catalogo-loyal'] });
+  };
+  if (!cat.data) return null;
+  const u = cat.data.ultimaCorrida;
+  return <div className="panel mb-4 flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+    <div><span className="font-semibold">Catálogo de Loyal:</span> {cat.data.total ? `${cat.data.total.toLocaleString('es-AR')} fichas de producto de ${cat.data.clientes} clientes (${cat.data.cumplidas.toLocaleString('es-AR')} Cumplida)` : 'todavía sin leer'}
+      <span className="text-slate-500"> · {u?.fin ? `actualizado ${haceCuanto(u.fin)}` : u ? 'lectura en curso' : 'se lee cada noche'}. Se usa para reconocer los productos de las OC.</span>
+      {u?.error && <span className="text-red-700"> Último error: {u.error}</span>}</div>
+    {me.data?.actor.role === 'admin' && <button type="button" className="rounded-lg border px-3 py-2 font-semibold hover:bg-slate-50 disabled:opacity-60" disabled={!!progreso} onClick={recorrer}>{progreso ?? 'Leer catálogo ahora'}</button>}
+    {error && <span className="w-full text-red-700">{error}</span>}
+  </div>;
+}
+
 export function Fichas() {
-  const q = useQuery({ queryKey: ['fichas'], queryFn: () => api<{ kpis: { abiertas: number; fueraSla: number | null; slaDias: number | null; completas: number; ocAfectadas: number }; etapas: string[]; fichas: Ficha[] }>('/expo/fichas'), refetchInterval: 30000 });
+  const q = useQuery({ queryKey: ['fichas'], queryFn: () => api<{ kpis: { abiertas: number; fueraSla: number | null; slaDias: number | null; completas: number; ocAfectadas: number }; etapas: string[]; fichas: Ficha[]; loyal?: { configurado: boolean; ultimaRevision: string | null; proximaRevision: string } }>('/expo/fichas'), refetchInterval: 30000 });
   const [abierta, setAbierta] = useState<string | null>(null);
   return <>
-    <PageHeader title="Fichas técnicas" subtitle="Seguimiento interno de las fichas que frenan OC. Loyal sigue siendo la fuente oficial del estado de cada ficha." />
+    <PageHeader title="Fichas técnicas" subtitle="Seguimiento interno de las fichas que frenan OC. Loyal sigue siendo la fuente oficial del estado de cada ficha." action={<ActualizarLoyal info={q.data?.loyal} />} />
+    <CatalogoLoyal />
     {q.isLoading ? <Loading /> : q.isError ? <Notice kind="error">{String(q.error)}</Notice> : q.data && <>
       <div className="mb-5 grid gap-3 sm:grid-cols-4">
         {[['Abiertas', q.data.kpis.abiertas], ['Fuera de SLA', q.data.kpis.fueraSla ?? '—'], ['OC afectadas', q.data.kpis.ocAfectadas], ['Completas', q.data.kpis.completas]].map(([k, v]) => <div key={String(k)} className="panel p-4"><p className="text-xs text-slate-500">{k}</p><p className="mt-1 text-2xl font-bold">{v}</p></div>)}
@@ -100,7 +159,7 @@ export function Fichas() {
             <div className="mb-2 flex justify-between text-xs font-bold uppercase tracking-wide text-slate-600"><span>{nombreEtapa[e]}</span><span>{items.length}</span></div>
             <div className="space-y-2">{items.map((f) => <button key={f.id} onClick={() => setAbierta(f.id)} className="w-full rounded-lg border bg-white p-3 text-left text-sm shadow-sm hover:border-brand-500">
               <div className="font-semibold">{f.sku}</div>
-              <div className="truncate text-xs text-slate-600">{f.product_name || 'Sin descripción'}</div>
+              <div className="truncate text-xs text-slate-600">{f.product_name || 'Sin descripción'}</div>{f.loyal_state && <div className={`mt-1 text-xs font-semibold ${f.loyal_state === 'Cumplida' ? 'text-emerald-700' : 'text-amber-700'}`}>Loyal: {f.loyal_state}</div>}
               <div className="mt-2 flex items-center justify-between text-xs"><span className={f.fuera_sla ? 'font-semibold text-red-700' : 'text-slate-500'}><Clock3 size={12} className="mr-1 inline" />{f.dias_en_etapa} d</span>{f.oc_afectadas > 0 && <span className="text-amber-800">{f.oc_afectadas} OC</span>}</div>
             </button>)}</div>
           </div>;

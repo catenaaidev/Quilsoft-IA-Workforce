@@ -159,6 +159,7 @@ const textoAccion: Record<string, string> = {
   'agent.smoke_test': 'Prueba de IA', 'catalog.created': 'Producto agregado al maestro', 'catalog.updated': 'Producto del maestro modificado', 'price_list.created': 'Lista de precios creada',
   'price_list.updated': 'Lista de precios modificada', 'csv.worknet_format_validated': 'Formato Worknet validado', 'graph.manual_poll': 'Consulta manual del buzón', 'csv.draft_edited': 'Borrador CSV corregido', 'allocations.imported': 'Histórico de allocations actualizado', 'order.products_matched': 'Productos traducidos a códigos Worknet', 'order.products_rematched': 'Códigos recalculados con el histórico', 'order.products_match_failed': 'No se pudieron traducir los productos',
 };
+const esDolar = (m?: string | null) => !m || /^(USD|US\$|U\$S|DOLAR(ES)?)$/i.test(m.trim());
 routes.get('/expo/resumen', async (c) => {
   try {
     requirePermission(c.get('actor'), 'orders.read');
@@ -169,7 +170,7 @@ routes.get('/expo/resumen', async (c) => {
     const [hoyN, csvs, actividad, ahorro, fichas] = await Promise.all([
       env.DB.prepare('SELECT COUNT(*) n FROM orders WHERE substr(received_at,1,10) = ?').bind(hoy).first<{ n: number }>(),
       env.DB.prepare('SELECT COUNT(*) n FROM generated_csvs').first<{ n: number }>(),
-      env.DB.prepare('SELECT action, resource_type, resource_id, actor_subject, occurred_at, details FROM audit_events ORDER BY occurred_at DESC LIMIT 12').all<any>(),
+      env.DB.prepare('SELECT action, resource_type, resource_id, actor_subject, occurred_at, details FROM audit_events ORDER BY occurred_at DESC LIMIT 60').all<any>(),
       calcularAhorro(env),
       env.DB.prepare(`SELECT COUNT(*) n FROM fichas_seguimiento WHERE stage <> 'completa'`).first<{ n: number }>().catch(() => ({ n: 0 })),
     ]);
@@ -186,8 +187,11 @@ routes.get('/expo/resumen', async (c) => {
         csvGenerados: Number(csvs?.n ?? 0), fichasAbiertas: Number(fichas?.n ?? 0), horasLiberadas: ahorro.horasLiberadas, ahorroUsd: ahorro.ahorroUsd, ahorroConfigurado: ahorro.configurado,
       },
       porMercado: [...porMercado.values()].sort((a, b) => b.oc - a.oc).map((m) => ({ ...m, valor: Math.round(m.valor) })),
-      cuelloDeBotella: { ocBloqueadas: bloqueadas.length, valorInmovilizado: Math.round(bloqueadas.reduce((s, f) => s + (f.valor ?? 0), 0)), sinPrecio: bloqueadas.filter((f) => f.valor === null).length },
-      actividad: (actividad.results ?? []).map((a: any) => ({ cuando: a.occurred_at, texto: textoAccion[a.action] ?? a.action, actor: a.actor_subject, recurso: a.resource_type, id: a.resource_id })),
+      cuelloDeBotella: { ocBloqueadas: bloqueadas.length, // Solo se suman OC en dólares: mezclar pesos con dólares da un número sin sentido.
+      valorInmovilizado: Math.round(bloqueadas.filter((f) => esDolar(f.moneda)).reduce((s, f) => s + (f.valor ?? 0), 0)), otrasMonedas: bloqueadas.filter((f) => f.valor !== null && !esDolar(f.moneda)).length, sinPrecio: bloqueadas.filter((f) => f.valor === null).length },
+      // Sin repetir el mismo evento en fila (p. ej. la revalidación automática de Loyal).
+      actividad: (actividad.results ?? []).map((a: any) => ({ cuando: a.occurred_at, texto: textoAccion[a.action] ?? a.action, actor: a.actor_subject, recurso: a.resource_type, id: a.resource_id }))
+        .filter((a: any, i: number, xs: any[]) => i === 0 || xs[i - 1].texto !== a.texto).slice(0, 12),
     });
   } catch (e) { return fail(c, e); }
 });

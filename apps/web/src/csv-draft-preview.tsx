@@ -10,6 +10,8 @@ type Draft = { source: string; format?: 'worknet-22' | 'mapping'; columns: strin
 const DE_LA_OC = new Set([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 20]);
 /** Código, cajas y precio se guardan en la línea de la OC (el código queda aprendido para el cliente). */
 const DE_LA_LINEA = new Set([10, 12, 13]);
+/** Incoterms que se cargan en Worknet. [DATO FALTANTE]: falta confirmar la tercera opción. */
+const INCOTERMS = ['FCA', 'FOB'];
 const AYUDA: Record<number, string> = {
   1: 'Igual o posterior a la Fecha PO', 2: 'Cuando el cliente mandó la OC', 5: 'Cliente final', 6: 'A mano si hace falta', 7: 'Del Dashboard Reporte de Ventas ME',
   8: 'Algunos productos pueden no tenerlo', 10: 'Código Worknet: queda aprendido para el próximo pedido del cliente', 12: 'Entero mayor a 0', 13: 'Decimal con coma (ej.: 24,85)', 11: '77 (Vista Flores) o 15 (Junín)', 14: 'A mano por ahora', 15: 'Cajas ÷ cajas por pallet (6 bot. = 140, 12 bot. = 70)',
@@ -39,7 +41,8 @@ export function CsvDraftPreview({ orderId, editable = false }: { orderId: string
       const props = { autoFocus: true, className: 'w-full min-w-[90px] rounded border border-teal-500 bg-white px-1.5 py-1 text-sm text-slate-900', disabled: guardar.isPending,
         onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter') confirmar(); if (e.key === 'Escape') setEditando(null); } };
       if (j === 11) return <select {...props} value={editando.valor} onChange={(e) => guardar.mutate({ fila: i, columna: 11, valor: e.target.value || null })}><option value="">(calculado)</option><option value="77">77 · Vista Flores</option><option value="15">15 · Junín</option></select>;
-      return <><input {...props} list={j === 18 ? 'incoterms' : undefined} value={editando.valor} onChange={(e) => setEditando({ ...editando, valor: e.target.value })} onBlur={confirmar} /></>;
+      if (j === 18) return <select {...props} value={editando.valor} onChange={(e) => guardar.mutate({ fila: -1, columna: 18, valor: e.target.value || null })}><option value="">(calculado)</option>{INCOTERMS.map((x) => <option key={x} value={x}>{x}</option>)}</select>;
+      return <><input {...props} value={editando.valor} onChange={(e) => setEditando({ ...editando, valor: e.target.value })} onBlur={confirmar} /></>;
     }
     const editableCelda = puedeEditar;
     return <button type="button" disabled={!editableCelda} onClick={() => setEditando({ fila: i, col: j, valor: value })}
@@ -48,7 +51,6 @@ export function CsvDraftPreview({ orderId, editable = false }: { orderId: string
       {value || (origen === 'pendiente' || !worknet ? 'Pendiente' : '')}</button>;
   };
   return <section className="panel overflow-hidden">
-    <datalist id="incoterms"><option value="FCA" /><option value="FOB" /></datalist>
     <div className="flex flex-wrap items-start justify-between gap-3 border-b p-5">
       <div><h2 className="text-lg font-bold">Borrador CSV Worknet · revisión humana</h2>
         <p className="mt-1 text-sm text-slate-600">{worknet ? 'Datos de la OC, códigos y precios del histórico de pedidos (allocations), lista del Dashboard y datos fijos de cada cliente. ' : ''}{puedeEditar ? 'Se puede corregir cualquier celda con un clic; vacía vuelve al valor calculado. Las naranjas son sugerencias (lo último que usó el cliente): revisalas.' : ''}</p></div>

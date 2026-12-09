@@ -149,3 +149,15 @@ describe('Código Worknet elegido a mano: queda aprendido', () => {
     expect(JSON.parse(fila.match_candidates).motivo).toContain('Aprendido');
   });
 });
+
+describe('Mis clientes', () => {
+  it('cada usuario guarda sus mercados y los ve listados con los disponibles', async () => {
+    const antes = await get('/api/expo/mis-clientes');
+    expect(antes.status).toBe(200);
+    expect(antes.body.mios).toEqual([]);
+    expect(antes.body.mercados.map((m: any) => m.mercado)).toContain('EE.UU.');
+    expect((await send('PUT', '/api/expo/mis-clientes', { mercados: ['EE.UU.', 'EE.UU.'] })).body.mios).toEqual(['EE.UU.']);
+    expect((await get('/api/expo/mis-clientes')).body.mios).toEqual(['EE.UU.']);
+    expect((await send('PUT', '/api/expo/mis-clientes', { mercados: [] })).body.mios).toEqual([]);
+  });
+});

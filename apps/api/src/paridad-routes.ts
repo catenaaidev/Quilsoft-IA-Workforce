@@ -9,6 +9,9 @@ import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
 import { loyalConfigurado } from './loyal';
 
+/** Incoterms que se cargan en Worknet (desplegable del borrador). [DATO FALTANTE]: falta confirmar la tercera opción. */
+export const INCOTERMS = ['FCA', 'FOB'] as const;
+
 /**
  * Pantallas de resumen, fichas técnicas, rutinas, ahorro e impacto. Todo se calcula con datos
  * reales de la base. Donde hace falta un supuesto (valor hora, minutos por OC, SLA de fichas),
@@ -126,6 +129,37 @@ routes.get('/expo/ordenes-datos', async (c) => {
   try { requirePermission(c.get('actor'), 'orders.read'); return c.json(await datosOrdenes(c.env)); } catch (e) { return fail(c, e); }
 });
 
+// ───────────────────────── "Mis clientes": cada usuario se asigna los mercados que atiende (preferencia de vista, no permiso)
+routes.get('/expo/mis-clientes', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'orders.read');
+    const yo = c.get('actor').subject;
+    const [mios, todos, disponibles] = await Promise.all([
+      c.env.DB.prepare('SELECT mercado FROM usuario_clientes WHERE actor_subject = ? ORDER BY mercado').bind(yo).all<{ mercado: string }>().then((r) => (r.results ?? []).map((x) => x.mercado)).catch(() => [] as string[]),
+      c.env.DB.prepare('SELECT mercado, COUNT(*) n FROM usuario_clientes WHERE actor_subject <> ? GROUP BY mercado').bind(yo).all<{ mercado: string; n: number }>().then((r) => r.results ?? []).catch(() => []),
+      datosOrdenes(c.env).then((f) => f.map((x) => x.mercado)),
+    ]);
+    const listas = (await c.env.DB.prepare(`SELECT DISTINCT market FROM customer_price_lists WHERE market <> ''`).all<{ market: string }>().catch(() => ({ results: [] as { market: string }[] }))).results ?? [];
+    const otros = new Map(todos.map((x) => [x.mercado, Number(x.n)]));
+    const nombres = [...new Set([...listas.map((x) => x.market), ...disponibles, ...mios])].filter((m) => m && m !== 'Sin identificar').sort((a, b) => a.localeCompare(b));
+    return c.json({ mios, mercados: nombres.map((m) => ({ mercado: m, otrosUsuarios: otros.get(m) ?? 0 })) });
+  } catch (e) { return fail(c, e); }
+});
+routes.put('/expo/mis-clientes', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'orders.read');
+    const yo = c.get('actor').subject;
+    const b = z.object({ mercados: z.array(z.string().trim().min(1).max(120)).max(200) }).parse(await c.req.json());
+    const mercados = [...new Set(b.mercados)];
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM usuario_clientes WHERE actor_subject = ?').bind(yo),
+      ...mercados.map((m) => c.env.DB.prepare('INSERT INTO usuario_clientes(actor_subject, mercado) VALUES (?, ?)').bind(yo, m)),
+    ]);
+    await new Store(c.env).audit(yo, 'user.clients_updated', 'user', yo, { mercados });
+    return c.json({ mios: mercados });
+  } catch (e) { return fail(c, e); }
+});
+
 // ───────────────────────── Ahorro (horas liberadas con supuestos cargados)
 const PROCESADAS = ['review', 'blocked', 'approved', 'csv_generated', 'completed'];
 async function calcularAhorro(env: Bindings) {
@@ -157,7 +191,7 @@ const textoAccion: Record<string, string> = {
   'email.archive_pending': 'Correo original sin archivar', 'order.created': 'OC registrada', 'order.corrected': 'OC corregida', 'order.price_list_selected': 'Lista de precios confirmada',
   'erp.masters_imported': 'Maestros del ERP importados', 'agent.created': 'Agente creado', 'agent.updated': 'Agente modificado', 'agent.instructions_versioned': 'Instrucciones del agente actualizadas',
   'agent.smoke_test': 'Prueba de IA', 'catalog.created': 'Producto agregado al maestro', 'catalog.updated': 'Producto del maestro modificado', 'price_list.created': 'Lista de precios creada',
-  'price_list.updated': 'Lista de precios modificada', 'csv.worknet_format_validated': 'Formato Worknet validado', 'graph.manual_poll': 'Consulta manual del buzón', 'csv.draft_edited': 'Borrador CSV corregido', 'allocations.imported': 'Histórico de allocations actualizado', 'order.products_matched': 'Productos traducidos a códigos Worknet', 'order.products_rematched': 'Códigos recalculados con el histórico', 'order.products_match_failed': 'No se pudieron traducir los productos',
+  'price_list.updated': 'Lista de precios modificada', 'csv.worknet_format_validated': 'Formato Worknet validado', 'graph.manual_poll': 'Consulta manual del buzón', 'csv.draft_edited': 'Borrador CSV corregido', 'user.clients_updated': 'Clientes asignados actualizados', 'allocations.imported': 'Histórico de allocations actualizado', 'order.products_matched': 'Productos traducidos a códigos Worknet', 'order.products_rematched': 'Códigos recalculados con el histórico', 'order.products_match_failed': 'No se pudieron traducir los productos',
 };
 const esDolar = (m?: string | null) => !m || /^(USD|US\$|U\$S|DOLAR(ES)?)$/i.test(m.trim());
 routes.get('/expo/resumen', async (c) => {
@@ -310,6 +344,8 @@ routes.put('/expo/ordenes/:id/borrador', async (c) => {
     const id = z.string().uuid().parse(c.req.param('id'));
     const b = z.object({ fila: z.number().int().min(-1).max(500), columna: z.number().int().min(0).max(21), valor: z.string().trim().max(500).nullable() }).parse(await c.req.json());
     if (b.columna === 11 && b.valor !== null && !['77', '15'].includes(b.valor)) return c.json({ error: 'El depósito debe ser 77 (Vista Flores) o 15 (Junín)' }, 400);
+    if (b.columna === 18 && b.valor !== null && !(INCOTERMS as readonly string[]).includes(b.valor.trim().toUpperCase())) return c.json({ error: `El incoterm debe ser ${INCOTERMS.join(' o ')}` }, 400);
+    if (b.columna === 18 && b.valor !== null) b.valor = b.valor.trim().toUpperCase();
     const o = await c.env.DB.prepare('SELECT status, client FROM orders WHERE id = ?').bind(id).first<{ status: string; client: string | null }>();
     if (!o) throw new Error('NOT_FOUND');
     if (OC_CERRADA.includes(o.status)) return c.json({ error: 'La OC ya fue aprobada: el borrador no se puede cambiar' }, 409);

@@ -10,6 +10,7 @@ import { Notice } from './components';
 import { ImportarCorreo, MetricasAgenteOC, FormatoWorknet, CargarHistorialWorknet } from './expo-panels';
 import { CsvDraftPreview } from './csv-draft-preview';
 import { CargarAllocations } from './cargar-allocations';
+import { useEsAdmin } from './rol';
 
 const CENTRAL_PORTAL = 'https://besa-identidad-central.besa-junin.workers.dev/';
 const usd = (n: number | null | undefined, m = 'US$') => (n === null || n === undefined ? '—' : `${m} ${Math.round(n).toLocaleString('es-AR')}`);
@@ -49,12 +50,13 @@ const nav = [
 ];
 // Pantallas de gestión: plegadas bajo "Más" para que el uso diario sean solo 3 opciones.
 const navMas = [
-  { to: '/agentes', name: 'Agentes', icon: Bot },
-  { to: '/automatizaciones', name: 'Automatizaciones', icon: Layers },
   { to: '/integraciones', name: 'Integraciones', icon: PlugZap },
-  { to: '/apps', name: 'Apps', icon: LayoutGrid },
   { to: '/ahorro', name: 'Ahorro', icon: PiggyBank },
   { to: '/impacto', name: 'Impacto financiero', icon: TrendingUp },
+  // Solo administradores (la API también lo exige).
+  { to: '/agentes', name: 'Agentes', icon: Bot, soloAdmin: true },
+  { to: '/automatizaciones', name: 'Automatizaciones', icon: Layers, soloAdmin: true },
+  { to: '/apps', name: 'Administración', icon: LayoutGrid, soloAdmin: true },
 ];
 
 export function Shell() {
@@ -64,6 +66,8 @@ export function Shell() {
   useEffect(() => { document.documentElement.classList.toggle('dark', oscuro); try { localStorage.setItem('expo-tema', oscuro ? 'oscuro' : 'claro'); } catch { /* sin almacenamiento */ } }, [oscuro]);
   const who = useQuery({ queryKey: ['me'], queryFn: () => api<{ actor: Actor; environment: string }>('/me'), retry: false, staleTime: 60000 });
   const r = useResumen();
+  const esAdmin = who.data?.actor.role === 'admin';
+  const navMasVisible = navMas.filter((n) => !('soloAdmin' in n) || esAdmin);
   const badge = (b?: 'bloqueadas' | 'fichas') => (b === 'bloqueadas' ? r.data?.kpis.bloqueadas : b === 'fichas' ? r.data?.kpis.fichasAbiertas : 0) || 0;
   const salir = async () => { try { await api('/sso/logout', { method: 'POST' }); } catch { /* igual se redirige */ } location.href = CENTRAL_PORTAL; };
   const iniciales = (who.data?.actor.displayName || 'EX').split(/\s+/).map((x) => x[0]).slice(0, 2).join('').toUpperCase();
@@ -78,9 +82,9 @@ export function Shell() {
         <n.icon size={17} /><span className="flex-1">{n.name}</span>
         {n.badge && badge(n.badge) > 0 && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">{badge(n.badge)}</span>}
       </NavLink>)}
-      <details className="pt-3" open={navMas.some((n) => loc.pathname.startsWith(n.to))}>
+      <details className="pt-3" open={navMasVisible.some((n) => loc.pathname.startsWith(n.to))}>
         <summary className="cursor-pointer list-none px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300">Más ▾</summary>
-        {navMas.map((n) => <NavLink key={n.to} to={n.to} onClick={() => setAbierto(false)}
+        {navMasVisible.map((n) => <NavLink key={n.to} to={n.to} onClick={() => setAbierto(false)}
           className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition ${isActive ? 'bg-teal-400/10 font-semibold text-white ring-1 ring-teal-400/40' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}>
           <n.icon size={16} /><span className="flex-1">{n.name}</span></NavLink>)}
       </details>
@@ -505,6 +509,7 @@ export function AgentesPage({ extra }: { extra: React.ReactNode }) {
 
 // ───────────────────────── Integraciones
 export function IntegracionesPage({ extra }: { extra: React.ReactNode }) {
+  const esAdmin = useEsAdmin();
   const i = useQuery({ queryKey: ['integrations'], queryFn: () => api<Record<string, any>>('/integrations') });
   const h = useQuery({ queryKey: ['historial-estado'], queryFn: () => api<{ productos: number; clientes: number; hasta: string | null; fuente: string | null }>('/expo/historial-estado') });
   const f = useQuery({ queryKey: ['formato-worknet'], queryFn: () => api<{ validadoEnWorknet: boolean; historial: { fuentes: number; filas: number } }>('/expo/formato-worknet') });
@@ -522,7 +527,8 @@ export function IntegracionesPage({ extra }: { extra: React.ReactNode }) {
     <div className="mb-6 grid gap-4 md:grid-cols-2">{items.map((x) => <div key={x.t} className={`${card} flex gap-4 p-5`}>
       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-400/15 text-teal-600 dark:text-teal-300"><x.icon size={19} /></div>
       <div className="flex-1"><div className="flex items-start justify-between gap-2"><h2 className={`font-semibold ${strong}`}>{x.t}</h2><span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${x.e[1]}`}>{x.e[0]}</span></div><p className={`mt-1 text-sm ${muted}`}>{x.d}</p></div></div>)}</div>
-    {extra}
+    {/* Carga de historiales, allocations y formato Worknet: solo administradores. */}
+    {esAdmin && extra}
   </>;
 }
 

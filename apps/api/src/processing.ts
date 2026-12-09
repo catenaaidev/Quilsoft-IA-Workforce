@@ -96,7 +96,15 @@ export async function processDocument(env: Bindings, orderId: string, documentId
     const current = await store.getOrder(orderId);
     if (!current) throw new Error('OC inexistente');
     const nuevasLineas = !current.lines.length && lines.length > 0;
-    if (nuevasLineas) await store.addLines(orderId, lines);
+    if (nuevasLineas) {
+      await store.addLines(orderId, lines);
+      // Depósito que indica la OC (77 Vista Flores / 15 Junín), por línea.
+      const deps = extraida.lines.map((l, i) => [i, l.deposit] as const).filter(([, d]) => d === '77' || d === '15');
+      if (deps.length) {
+        try { await env.DB.batch(deps.map(([i, d]) => env.DB.prepare('UPDATE order_lines SET deposit = ? WHERE order_id = ? AND sort_order = ?').bind(d, orderId, i))); }
+        catch { /* antes de la migración 0014 */ }
+      }
+    }
     await store.patch('documents', documentId, { extraction_status: 'review', extracted_text: content ? content.slice(0, 100000) : null, extraction_json: { ...extraida, catalogSuggestions, promptVersion: PROMPT_VERSION, tier: consumo?.nivel } });
     const row = await env.DB.prepare('SELECT notes FROM orders WHERE id = ?').bind(orderId).first<{ notes: string | null }>();
     await store.patch('orders', orderId, {

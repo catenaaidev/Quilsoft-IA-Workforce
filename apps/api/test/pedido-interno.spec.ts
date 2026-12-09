@@ -29,7 +29,7 @@ const TXT = [
 ].join('\r\n');
 
 describe('Pedido interno de producción (TXT)', () => {
-  it('se lee sin IA, con códigos Worknet y precio neto', () => {
+  it('se lee sin IA, con códigos Worknet, precio bruto y depósito', () => {
     const e = extraerPedidoInterno(TXT)!;
     expect(e).toMatchObject({
       orderNumber: 'PO-TEST-0001', client: 'IMPORTADOR PRUEBA INC.', issuedAt: '2026-12-04', requestedLoadAt: '2027-01-08',
@@ -37,10 +37,11 @@ describe('Pedido interno de producción (TXT)', () => {
     });
     expect(e.observations).toContain('Pedido interno E00000012345/01');
     expect(e.observations).toContain('COMPLEMENTA CON E 12346');
-    expect(e.lines.map((l) => [l.sku, l.description, l.quantity, l.unitPrice])).toEqual([
-      ['1154-26-407', 'TILIA TORRONTES 26 12X75 SC', 35, 32.4],
-      ['1576-26-407', 'TILIA ORG CAB SAUV 26 12X75 SC', 70, 36],
-      ['286-25-407', 'CATENA CHARDONNAY 25 12X750', 70, 56.25],
+    // Precio BRUTO (el 10 % va en "% Desc.") y depósito de la OC: 15 = Junín, 77 = Vista Flores.
+    expect(e.lines.map((l) => [l.sku, l.description, l.quantity, l.unitPrice, l.deposit])).toEqual([
+      ['1154-26-407', 'TILIA TORRONTES 26 12X75 SC', 35, 36, '15'],
+      ['1576-26-407', 'TILIA ORG CAB SAUV 26 12X75 SC', 70, 40, '15'],
+      ['286-25-407', 'CATENA CHARDONNAY 25 12X750', 70, 62.5, '77'],
     ]);
   });
 

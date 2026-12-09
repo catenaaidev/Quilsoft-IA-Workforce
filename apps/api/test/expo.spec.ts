@@ -179,6 +179,27 @@ describe('Borrador y CSV oficial Worknet', () => {
     expect(claveProducto('  alams   arg cabsv ')).toBe('ALAMS ARG CABSV');
   });
 
+  it('Pedido Interno (TXT): sin IA, depósito de la OC (15 = Junín), precio bruto y lista sin ceros a la izquierda', async () => {
+    const txt = [
+      '                 PEDIDO INTERNO DE PRODUCCION Nro. : E00000099999/01',
+      'RAZON SOCIAL     :IMPORTADOR PRUEBA INC.         CLIENTE :900001EXP  ',
+      'DOMICILIO CLIENTE:1 Main Street                  FECHA   :04/12/26',
+      'CIUDAD           :Springfield                    P.O.    :PO-TXT-1',
+      'MONEDA           :DOLAR                          L.PRECIO:043',
+      'CANTIDAD CODIGO      DESCRIPCION                    DEP %Desc PR Unit Bruto PR Unit Neto TOTAL BRUTO TOTAL NETO',
+      '      35 1154-26-001 TILIA TORRONTES 26 12X75 SC    15  10.00         36.00        32.40     1260.00    1134.00',
+    ].join('\r\n');
+    env.AI = crearAI({});
+    const { orderId, documentId } = crearOrdenConDocumento('text/plain', txt, 'P_E00000099999_01.txt');
+    await processDocument(env, orderId, documentId);
+    expect(env.DB.raw.prepare('SELECT model_tier FROM executions WHERE order_id = ?').get(orderId).model_tier).toBe('deterministico');
+    expect(env.DB.raw.prepare('SELECT deposit, unit_price FROM order_lines WHERE order_id = ?').get(orderId)).toEqual({ deposit: '15', unit_price: 36 });
+    env.DB.raw.prepare("INSERT INTO order_price_list_assignments(order_id,list_code,confirmed_by) VALUES (?, '043', 'u')").run(orderId);
+    const b = await (await app.request(`/api/orders/${orderId}/csv-draft?preview=1`, { headers: COOKIE }, env)).json() as any;
+    expect([b.rows[0][11], b.origins[0][11]]).toEqual(['15', 'oc']);
+    expect(b.rows[0][7]).toBe('43');
+  });
+
   it('sin cliente resoluble, el borrador queda con pendientes y la aprobación se bloquea', async () => {
     env.AI = crearAI({ [MODELO_ECONOMICO_DEFECTO]: [respuesta({ ...ORDEN_OK, client: 'Cliente Desconocido' })] });
     const { orderId, documentId } = crearOrdenConDocumento('application/pdf', '%PDF-1.4');

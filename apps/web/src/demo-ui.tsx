@@ -326,6 +326,13 @@ function ConsultarLoyal({ id }: { id: string }) {
 }
 
 /** Elegir o escribir el código Worknet de una línea; queda aprendido para el próximo pedido del cliente. */
+/** Código ya asignado pero equivocado: se cambia acá (queda aprendido igual que al elegirlo). */
+function CambiarCodigo(p: { orderId: string; lineId: string; candidatos: { codigo: string; producto: string; precio?: number | null }[] }) {
+  const [abierto, setAbierto] = useState(false);
+  if (!abierto) return <button type="button" onClick={() => setAbierto(true)} className="mt-1 block font-sans text-[11px] font-semibold text-sky-600 hover:underline">Cambiar código</button>;
+  return <div>{<ElegirCodigo {...p} />}<button type="button" onClick={() => setAbierto(false)} className={`mt-1 font-sans text-[11px] ${muted} hover:underline`}>Cancelar</button></div>;
+}
+
 function ElegirCodigo({ orderId, lineId, candidatos }: { orderId: string; lineId: string; candidatos: { codigo: string; producto: string; precio?: number | null }[] }) {
   const qc = useQueryClient();
   const [otro, setOtro] = useState('');
@@ -504,6 +511,7 @@ function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
                 {(l.estado === 'a_confirmar' || l.estado === 'sin_codigo') && (editable
                   ? <ElegirCodigo orderId={id} lineId={l.id} candidatos={l.candidatos} />
                   : l.candidatos.length > 1 && <div className={`font-sans text-[11px] ${muted}`}>o {l.candidatos.slice(1, 3).map((x) => x.codigo).join(', ')}</div>)}
+                {editable && l.estado !== 'a_confirmar' && l.estado !== 'sin_codigo' && <CambiarCodigo orderId={id} lineId={l.id} candidatos={l.candidatos} />}
                 {l.motivo?.startsWith('Aprendido') && <div className="font-sans text-[11px] text-emerald-500">aprendido de un pedido anterior</div>}</td>
               <td className="px-2 py-2.5">{conf === null ? <span className={muted}>—</span> : <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${conf >= 80 ? 'bg-emerald-500/15 text-emerald-500' : conf >= 50 ? 'bg-amber-500/15 text-amber-500' : 'bg-rose-500/15 text-rose-500'}`}>{conf}%</span>}</td>
               <td className="px-2 py-2.5">{l.cosecha ?? '—'}</td><td className="px-2 py-2.5">{l.cajas}</td>

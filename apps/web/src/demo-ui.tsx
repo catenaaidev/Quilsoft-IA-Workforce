@@ -325,7 +325,7 @@ function ConsultarLoyal({ id }: { id: string }) {
 }
 
 /** Elegir o escribir el código Worknet de una línea; queda aprendido para el próximo pedido del cliente. */
-function ElegirCodigo({ orderId, lineId, candidatos }: { orderId: string; lineId: string; candidatos: { codigo: string; producto: string }[] }) {
+function ElegirCodigo({ orderId, lineId, candidatos }: { orderId: string; lineId: string; candidatos: { codigo: string; producto: string; precio?: number | null }[] }) {
   const qc = useQueryClient();
   const [otro, setOtro] = useState('');
   const m = useMutation({
@@ -335,7 +335,7 @@ function ElegirCodigo({ orderId, lineId, candidatos }: { orderId: string; lineId
   return <div className="mt-2 space-y-1 font-sans">
     {candidatos.slice(0, 3).map((x) => <button key={x.codigo} type="button" disabled={m.isPending} onClick={() => m.mutate(x.codigo)}
       className="block w-full rounded-lg border border-sky-500/40 px-2 py-1 text-left text-[11px] hover:bg-sky-500/10 disabled:opacity-50">
-      <span className="font-mono font-semibold">{x.codigo}</span> <span className={muted}>{x.producto}</span></button>)}
+      <span className="font-mono font-semibold">{x.codigo}</span> <span className={muted}>{x.producto}</span>{x.precio ? <span className={muted}> · último precio US$ {x.precio.toFixed(2)}</span> : null}</button>)}
     <form className="flex gap-1" onSubmit={(e) => { e.preventDefault(); if (otro.trim()) m.mutate(otro.trim()); }}>
       <input value={otro} onChange={(e) => setOtro(e.target.value)} placeholder="Otro código Worknet" aria-label="Código Worknet"
         className="w-32 rounded-lg border border-slate-300 bg-transparent px-2 py-1 font-mono text-[11px] dark:border-[#2a3b47]" />
@@ -503,7 +503,7 @@ function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
             <thead><tr className={`text-left text-[11px] uppercase tracking-wider ${muted}`}>{['Producto en la OC', 'Código Worknet', 'Conf.', 'Cosecha', 'Cajas', 'Precio', 'Estado'].map((h) => <th key={h} className="px-2 py-2 font-semibold">{h}</th>)}</tr></thead>
             <tbody>{d.lineas.map((l) => { const [t, c] = estadoLinea[l.estado] ?? [l.estado, '']; const conf = l.confianza === null ? null : Math.round(l.confianza * 100); return <tr key={l.id} className="border-t border-slate-100 align-top dark:border-[#1c2b36]">
               <td className="px-2 py-2.5"><div className={`font-semibold ${strong}`}>{l.productoOc}</div>{l.codigoOc && l.codigoOc !== l.codigo && <div className={`text-xs ${muted}`}>código del cliente: {l.codigoOc}</div>}</td>
-              <td className="px-2 py-2.5 font-mono text-xs">{/^\d{2,5}-\d{2}-\d{3}$/.test(l.codigo) ? l.codigo : l.sugerido ? <span title={l.motivo ?? ''}>{l.sugerido}?</span> : '—'}{l.nombreLoyal ? <div className={`font-sans ${strong}`} title={l.productoWorknet ? `Worknet: ${l.productoWorknet}` : undefined}>{l.nombreLoyal}</div> : l.productoWorknet && <div className={`font-sans ${muted}`}>{l.productoWorknet}</div>}
+              <td className="px-2 py-2.5 font-mono text-xs">{/^\d{2,5}-\d{2}-\d{3}$/.test(l.codigo) ? l.codigo : l.sugerido ? (l.candidatos.length > 1 ? <span className="font-sans font-semibold text-sky-600" title={l.motivo ?? ''}>¿Cuál es?</span> : <span title={l.motivo ?? ''}>{l.sugerido}?</span>) : '—'}{l.nombreLoyal ? <div className={`font-sans ${strong}`} title={l.productoWorknet ? `Worknet: ${l.productoWorknet}` : undefined}>{l.nombreLoyal}</div> : l.productoWorknet && <div className={`font-sans ${muted}`}>{l.productoWorknet}</div>}
                 {(l.estado === 'a_confirmar' || l.estado === 'sin_codigo') && (editable
                   ? <ElegirCodigo orderId={id} lineId={l.id} candidatos={l.candidatos} />
                   : l.candidatos.length > 1 && <div className={`font-sans text-[11px] ${muted}`}>o {l.candidatos.slice(1, 3).map((x) => x.codigo).join(', ')}</div>)}

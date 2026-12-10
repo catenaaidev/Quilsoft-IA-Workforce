@@ -39,7 +39,10 @@ export async function aplicarCoincidencias(env: Bindings, orderId: string): Prom
   // Fichas de producto de Loyal del mismo cliente (catálogo nocturno): suman candidatos que el histórico no tiene,
   // p. ej. productos nuevos. Su título trae producto y cosecha ("Alamos Chardonnay 2025 - Gallo Canada").
   for (const s of usados) for (const f of await fichasDelCliente(env, s)) {
-    if (candidatos.some((c) => c.codigo === f.codigo)) continue;
+    // Si el producto ya está en el histórico, se le suma el nombre completo de Loyal: la abreviatura de Worknet
+    // ("WELCOME TO ARG MB") no se parece a lo que escribe el cliente ("ARGENTINA MALBEC"); el nombre de Loyal sí.
+    const ya = candidatos.find((c) => c.codigo === f.codigo);
+    if (ya) { if (!ya.producto?.includes(f.titulo)) ya.producto = `${f.titulo} · ${ya.producto ?? ''}`.slice(0, 300); continue; }
     candidatos.push({ codigo: f.codigo, sufijo: f.sufijo, cosecha: '20' + f.codigo.split('-')[1], producto: f.titulo, marca: null, variedad: null, ultimo_precio: null, moneda: null, veces: 0, ultima_fecha: null, deposito: null });
   }
 
@@ -47,12 +50,12 @@ export async function aplicarCoincidencias(env: Bindings, orderId: string): Prom
   const votos = new Map<string, number>();
   // 1ª pasada: contra todos los sufijos posibles del cliente; define qué cliente es por mayoría.
   const texto = (l: (typeof lineas)[number]) => `${l.client_sku ?? l.sku} ${l.description}`;
-  const primera = lineas.map((l) => coincidirProducto(texto(l), candidatos));
+  const primera = lineas.map((l) => coincidirProducto(texto(l), candidatos, l.unit_price));
   for (const r of primera) if (r.asignar && r.codigo) { const s = r.codigo.split('-')[2]; votos.set(s, (votos.get(s) ?? 0) + 1); }
   const sufijoOrden = [...votos.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   // 2ª pasada: las líneas dudosas se comparan solo contra los códigos del cliente de la OC.
   const delCliente = sufijoOrden ? candidatos.filter((c) => c.sufijo === sufijoOrden) : candidatos;
-  const resultados = lineas.map((l, i) => (primera[i].asignar || !sufijoOrden ? primera[i] : coincidirProducto(texto(l), delCliente)));
+  const resultados = lineas.map((l, i) => (primera[i].asignar || !sufijoOrden ? primera[i] : coincidirProducto(texto(l), delCliente, l.unit_price)));
   // Lo que una persona ya eligió en pedidos anteriores manda sobre la coincidencia automática.
   const aprendidas = await equivalenciasAprendidas(env, o.client, lineas.map((l) => l.client_sku ?? l.sku));
   for (const [i, l] of lineas.entries()) {

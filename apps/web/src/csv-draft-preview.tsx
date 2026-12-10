@@ -28,6 +28,10 @@ export function CsvDraftPreview({ orderId, editable = false }: { orderId: string
   });
   const d = q.data, worknet = d?.format === 'worknet-22';
   const puedeEditar = editable && worknet;
+  const sinCliente = worknet && !!d?.client && !d.client.code;
+  // Lo que no depende del cliente (p. ej. la fecha de carga o un código) se sigue mostrando.
+  const DEL_CLIENTE = /Cod\. Cliente|Destino|Condici|Lista de Precio|Deposito|Pallet|Contenedor|Incoterm|Desc\./i;
+  const restoErrores = [...new Set((d?.errors ?? []).filter((e) => !DEL_CLIENTE.test(e)).map((e) => e.replace(/^L[ií]nea \d+: /, '')))];
   const confirmar = () => {
     if (!editando) return;
     const v = editando.valor.trim();
@@ -66,7 +70,10 @@ export function CsvDraftPreview({ orderId, editable = false }: { orderId: string
       </table></div>
       {guardar.isError && <p className="border-t px-5 py-2 text-sm text-red-700">{String((guardar.error as Error)?.message ?? guardar.error)}</p>}
       {guardar.data?.aviso && <p className="border-t px-5 py-2 text-sm text-amber-800">{guardar.data.aviso}</p>}
-      {!!d.errors?.length && <div className="border-t px-5 py-3 text-sm text-red-800"><div className="font-semibold">Falta completar o corregir</div><ul className="list-inside list-disc">{d.errors.slice(0, 20).map((v, i) => <li key={i}>{v}</li>)}</ul></div>}
+      {/* Sin cliente, casi todo sale "pendiente": un solo aviso claro en vez de una lista larga. */}
+      {sinCliente && <div className="border-t bg-amber-50 px-5 py-3 text-sm text-amber-900"><div className="font-semibold">Falta saber de qué cliente es esta OC</div>
+        Elegilo arriba, en "Qué tenés que hacer ahora". Con el cliente se completan solos destino, condición, lista de precios, depósito, contenedor, pallets e incoterm.{restoErrores.length > 0 && <> Además: {restoErrores.join(' · ')}.</>}</div>}
+      {!sinCliente && !!d.errors?.length && <div className="border-t px-5 py-3 text-sm text-red-800"><div className="font-semibold">Falta completar o corregir</div><ul className="list-inside list-disc">{d.errors.slice(0, 20).map((v, i) => <li key={i}>{v}</li>)}</ul></div>}
     </>}
   </section>;
 }

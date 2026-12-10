@@ -59,3 +59,14 @@ test('cliente por código Worknet, remitente o asunto; Bodegas Esmeralda nunca e
   assert.equal(sufijosCliente({ nombre: 'BODEGAS ESMERALDA SA', remitente: 'smaza@catenazapata.com', asunto: 'Nueva orden Litriva 2668' }, C)[0].sufijo, '637');
   assert.deepEqual(sufijosCliente({ nombre: 'BODEGAS ESMERALDA SA' }, C), []);
 });
+
+test('el precio de la OC desempata productos con el mismo nombre, sin asignar solo', () => {
+  const c = (codigo, producto, ultimo_precio) => ({ codigo, sufijo: '407', cosecha: '2025', producto, marca: null, variedad: null, ultimo_precio, moneda: 'USD', veces: 5, ultima_fecha: null, deposito: null });
+  const cands = [c('1573-25-407', 'TILIA ORG MALBEC 25 12X75 SC', 40), c('1555-25-407', 'WELCOME TO ARG MB 25 SC 12X750', 43.5)];
+  const barato = coincidirProducto('ARGENTINA MALBEC 2025 12 750ML', cands, 39.15);
+  assert.equal(barato.candidatos[0].codigo, '1573-25-407');
+  assert.equal(barato.candidatos[0].precio, 40);
+  const caro = coincidirProducto('ARGENTINA MALBEC 2025 12 750ML', cands, 43.5);
+  assert.equal(caro.candidatos[0].codigo, '1555-25-407');
+  assert.equal(caro.asignar, false); // el nombre no alcanza: decide una persona
+});

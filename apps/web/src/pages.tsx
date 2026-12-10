@@ -38,7 +38,7 @@ function ExpoAgentReadiness({diagnostics}:{diagnostics:any}) {
  const items=[
   {name:'Correo exportorders@',ready:correoOk,ok:'Leyendo',no:integ.data?.graph==='stale'?'Atrasado':'Revisar',detail:correoOk?'Las OC reales llegan solas desde el buzón (solo lectura).':'El lector del buzón no informó una lectura reciente: revisá la PC con Outlook.'},
   {name:'Loyal (fichas técnicas)',ready:loyalOk,ok:'Consultando',no:'Revisar',detail:loyalOk?`Última consulta: ${new Date(fichas.data!.loyal!.ultimaRevision!.replace(' ','T')+(fichas.data!.loyal!.ultimaRevision!.includes('Z')?'':'Z')).toLocaleString('es-AR')}.`:'Todavía no hay una consulta a Loyal registrada.'},
-  {name:'CSV para Worknet',ready:csvOk,ok:'Validado',no:'Falta 1 prueba',detail:csvOk?'Formato confirmado con una importación real.':'Se arman y revisan los borradores; para descargar el CSV oficial falta registrar una prueba de importación en Worknet.'},
+  {name:'CSV para Worknet',ready:true,ok:csvOk?'Validado':'Listo',no:'',detail:csvOk?'Formato confirmado con una importación real.':'Se genera al aprobar la OC; una persona lo carga en Worknet.'},
  ];
  const pendientes=items.filter(x=>!x.ready);
  return <section className="panel mb-5 p-5" aria-label="Estado del agente de ordenes de compra">

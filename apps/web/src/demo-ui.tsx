@@ -11,6 +11,7 @@ import { ImportarCorreo, MetricasAgenteOC, FormatoWorknet, CargarHistorialWorkne
 import { CsvDraftPreview } from './csv-draft-preview';
 import { CargarAllocations } from './cargar-allocations';
 import { useEsAdmin } from './rol';
+import { ActualizarLoyal } from './paridad-pages';
 
 const CENTRAL_PORTAL = 'https://besa-identidad-central.besa-junin.workers.dev/';
 const usd = (n: number | null | undefined, m = 'US$') => (n === null || n === undefined ? '—' : `${m} ${Math.round(n).toLocaleString('es-AR')}`);
@@ -245,7 +246,7 @@ export function OrdenesPage() {
   const nBloq = todas.filter((o) => o.status === 'blocked').length, nProc = todas.filter((o) => ['review', 'approved', 'csv_generated', 'completed'].includes(o.status)).length;
   return <>
     <Titulo titulo="Órdenes de compra" sub={`${todas.length} recibidas · ${nProc} procesadas · ${nBloq} bloqueadas · llegan a exportorders@catenazapata.com`}
-      accion={<button className={accentBtn} onClick={() => setImportar(!importar)}><Inbox size={16} />Importar correo</button>} />
+      accion={<div className="flex flex-wrap items-start gap-2"><ActualizarLoyal /><button className={ghostBtn} onClick={() => setImportar(!importar)}><Inbox size={16} />Importar correo</button></div>} />
     {importar && <ImportarCorreo />}
     {(editarMis || (mis.isSuccess && mios.size === 0 && soloMias === null)) && mis.data && (editarMis
       ? <ElegirMisClientes datos={mis.data} onClose={() => setEditarMis(false)} />

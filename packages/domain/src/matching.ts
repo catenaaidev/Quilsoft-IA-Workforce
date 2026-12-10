@@ -73,7 +73,7 @@ export function formatoDe(s: string): string | null {
   return m ? String(Number(m[1])) : null;
 }
 
-const tokens = (s: string) => new Set(normalizar(s).split(' ').filter((x) => x.length > 1 && !VACIAS.has(x) && !/^\d+$/.test(x) && !/^\d+X\d+$/.test(x) && !/^V\d{2}$/.test(x)));
+const tokens = (s: string) => new Set(normalizar(s).split(' ').filter((x) => x.length > 1 && !VACIAS.has(x) && !/^\d+$/.test(x) && !/^\d+X\d+$/.test(x) && !/^V\d{2}$/.test(x) && !/^\d+(?:ML|CL|LT?|EA|CS)$/.test(x)));
 
 /** Código Worknet escrito tal cual en la OC (p. ej. "2002-24-637"). */
 export const CODIGO_WORKNET = /\b(\d{2,5}-\d{2}-\d{3})\b/;
@@ -105,16 +105,38 @@ export function coincidirProducto(texto: string, candidatos: ProductoHistorial[]
       const dif = Math.abs(precioOc - c.ultimo_precio) / c.ultimo_precio;
       s += dif <= 0.03 ? 0.1 : dif > 0.15 ? -0.1 : 0;
     }
-    return { c, s: Math.max(0, Math.min(1, s)) };
-  }).sort((a, b) => b.s - a.s || String(b.c.cosecha ?? '').localeCompare(String(a.c.cosecha ?? '')) || String(b.c.ultima_fecha).localeCompare(String(a.c.ultima_fecha)) || b.c.veces - a.c.veces);
+    return { c, s: Math.max(0, Math.min(1, s)), r: s }; // r: puntaje sin tope, para desempatar (p. ej. por precio)
+  });
+  // El código Worknet es producto-cosecha-cliente (486-21-407 = El Enemigo Malbec 2021 de Winebow). Si el nombre
+  // coincide pero la cosecha es otra, se arma el código del mismo producto con la cosecha de la OC (486-24-407):
+  // nunca se asigna solo (puede no existir todavía en Worknet ni tener ficha en Loyal); lo confirma una persona.
+  if (cos) {
+    const existentes = new Set(candidatos.map((c) => c.codigo));
+    for (const c of candidatos) {
+      const m = /^(\d{1,6})-(\d{2})-(\d{3}[A-Z0-9-]*)$/.exec(c.codigo);
+      if (!m || m[2] === cos) continue;
+      const codigo = `${m[1]}-${cos}-${m[3]}`;
+      if (existentes.has(codigo)) continue;
+      const ct = tokens(`${c.producto} ${c.marca ?? ''} ${c.variedad ?? ''}`);
+      let comun = 0, sobra = 0;
+      for (const t of q) if (ct.has(t)) comun += PESO[t] ?? 1;
+      for (const t of ct) if (!q.has(t) && PESO[t]) sobra += PESO[t];
+      const nombre = comun / maxQ - (0.15 * sobra) / Math.max(1, maxQ);
+      if (nombre < 0.9) continue; // solo cuando el nombre coincide de verdad
+      existentes.add(codigo);
+      puntuados.push({ c: { ...c, codigo, cosecha: '20' + cos, producto: `${c.producto} → cosecha 20${cos} (código armado: confirmá que exista en Worknet)`, armado: true } as ProductoHistorial & { armado: true }, s: Math.min(1, nombre + 0.15), r: nombre + 0.15 });
+    }
+  }
+  puntuados.sort((a, b) => b.r - a.r || String(b.c.cosecha ?? '').localeCompare(String(a.c.cosecha ?? '')) || String(b.c.ultima_fecha).localeCompare(String(a.c.ultima_fecha)) || b.c.veces - a.c.veces);
   const [a, b] = puntuados;
   const margen = a.s - (b?.s ?? 0);
   const confianza = Math.round(Math.max(0, Math.min(1, a.s * (b ? Math.min(1, 0.6 + margen * 2) : 1))) * 100) / 100;
-  const asignar = confianza >= UMBRAL_ASIGNACION && margen >= 0.1;
+  const armado = 'armado' in a.c;
+  const asignar = !armado && confianza >= UMBRAL_ASIGNACION && margen >= 0.1;
   return {
     codigo: a.s > 0.3 ? a.c.codigo : null, confianza, asignar,
     candidatos: puntuados.slice(0, 4).filter((x) => x.s > 0.2).map((x) => ({ codigo: x.c.codigo, producto: x.c.producto, puntaje: Math.round(x.s * 100) / 100, precio: x.c.ultimo_precio ?? null })),
-    motivo: asignar ? 'Coincidencia clara con el histórico del cliente' : a.s <= 0.3 ? 'Ningún producto del cliente se parece lo suficiente' : 'Hay más de un producto parecido: requiere elección humana',
+    motivo: armado ? `Mismo producto que ${a.c.codigo.replace(/-\d{2}-/, '-xx-')} con la cosecha de la OC: código armado, confirmalo` : asignar ? 'Coincidencia clara con el histórico del cliente' : a.s <= 0.3 ? 'Ningún producto del cliente se parece lo suficiente' : 'Hay más de un producto parecido: requiere elección humana',
   };
 }
 

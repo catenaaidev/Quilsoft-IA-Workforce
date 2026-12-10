@@ -70,3 +70,15 @@ test('el precio de la OC desempata productos con el mismo nombre, sin asignar so
   assert.equal(caro.candidatos[0].codigo, '1555-25-407');
   assert.equal(caro.asignar, false); // el nombre no alcanza: decide una persona
 });
+
+test('mismo producto con otra cosecha: arma el código con la cosecha de la OC y lo deja para confirmar', () => {
+  const c = (codigo, producto, cosecha) => ({ codigo, sufijo: '407', cosecha, producto, marca: null, variedad: null, ultimo_precio: null, moneda: 'USD', veces: 3, ultima_fecha: null, deposito: null });
+  const r = coincidirProducto('ENEMIGO EL ENEMIGO MALBEC 2024 750ML', [
+    c('2853-24-407', 'Appellation Paraje Altamira 2024 - Winebow · CAT MB APP PARAJ ALTA 24 12X75', '2024'),
+    c('1573-24-407', 'TILIA ORG MALBEC 24 12X75 SC', '2024'),
+    c('486-21-407', 'El Enemigo Malbec - 12x750 - Winebow', '2021'),
+  ]);
+  assert.equal(r.candidatos[0].codigo, '486-24-407');
+  assert.equal(r.asignar, false);
+  assert.match(r.motivo, /código armado/);
+});

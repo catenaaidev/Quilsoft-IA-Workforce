@@ -181,7 +181,44 @@ export function ResumenPage() {
 // ───────────────────────── Órdenes de compra (bandeja + panel lateral)
 type Orden = { id: string; orderNumber: string | null; client: string | null; status: OrderStatus; receivedAt?: string };
 type FichaQueFrena = { sku: string; estado: string; estadoLoyal?: string | null; etapa: string | null; etapaDesde: string | null };
-type Dato = { id: string; formato: string; valor: number | null; moneda: string | null; mercado: string; lineas: number; statusSince?: string | null; frenadaPor?: FichaQueFrena[] };
+type Dato = { id: string; formato: string; valor: number | null; moneda: string | null; mercado: string; lineas: number; statusSince?: string | null; frenadaPor?: FichaQueFrena[]; responsable?: Responsable };
+type Persona = { subject: string; nombre: string };
+type Responsable = { personas: Persona[]; asignada: boolean; nota: string | null; por: string | null };
+const useUsuarios = () => useQuery({ queryKey: ['expo-usuarios'], queryFn: () => api<{ yo: string; usuarios: Persona[] }>('/expo/usuarios'), staleTime: 300000, retry: false });
+const nombresResp = (r?: Responsable) => !r?.personas.length ? '' : r.personas[0].nombre + (r.personas.length > 1 ? ` y ${r.personas.length - 1} más` : '');
+
+/** Quién atiende la OC y el botón para pasársela a otro usuario de la app (queda en Auditoría). */
+function ResponsableOc({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const datos = useQuery({ queryKey: ['expo-ordenes-datos'], queryFn: () => api<Dato[]>('/expo/ordenes-datos') });
+  const us = useUsuarios();
+  const r = datos.data?.find((x) => x.id === id)?.responsable;
+  const [abierto, setAbierto] = useState(false), [destino, setDestino] = useState(''), [nota, setNota] = useState('');
+  const pasar = useMutation({ mutationFn: (subject: string) => api(`/expo/ordenes/${id}/asignar`, { method: 'POST', body: JSON.stringify({ subject, nota: nota || undefined }) }),
+    onSuccess: () => { setAbierto(false); setNota(''); setDestino(''); qc.invalidateQueries({ queryKey: ['expo-ordenes-datos'] }); } });
+  const yo = us.data?.yo, esMio = !!yo && !!r?.personas.some((p) => p.subject === yo);
+  const otros = (us.data?.usuarios ?? []).filter((u) => !(r?.asignada && r.personas[0]?.subject === u.subject));
+  return <div className="mt-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-[#1f2f3a]">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span className={muted}>Responsable:</span>
+      <span className={`font-semibold ${strong}`}>{nombresResp(r) || 'Sin asignar'}</span>
+      {r?.asignada && r.por && <span className={`text-xs ${muted}`}>(se la pasó {r.por}{r.nota ? `: "${r.nota}"` : ''})</span>}
+      {!r?.asignada && !!r?.personas.length && <span className={`text-xs ${muted}`}>(por sus clientes)</span>}
+      <span className="ml-auto flex gap-3">
+        {!esMio && yo && <button type="button" disabled={pasar.isPending} onClick={() => pasar.mutate(yo)} className="text-xs font-semibold text-sky-600 hover:underline">Es mía</button>}
+        <button type="button" onClick={() => setAbierto(!abierto)} className="text-xs font-semibold text-sky-600 hover:underline">{esMio ? 'No es mía: pasarla' : 'Pasar a otro usuario'}</button>
+      </span>
+    </div>
+    {abierto && <div className="mt-2 flex flex-wrap items-center gap-2">
+      <select value={destino} onChange={(e) => setDestino(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900">
+        <option value="">Elegí a quién…</option>{otros.map((u) => <option key={u.subject} value={u.subject}>{u.nombre}{u.subject === yo ? ' (yo)' : ''}</option>)}</select>
+      <input value={nota} onChange={(e) => setNota(e.target.value)} maxLength={300} placeholder="Motivo (opcional)" className="min-w-[180px] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900" />
+      <button type="button" disabled={!destino || pasar.isPending} onClick={() => pasar.mutate(destino)} className={accentBtn}>{pasar.isPending ? 'Pasando…' : 'Pasar'}</button>
+      {!otros.length && <span className={`text-xs ${muted}`}>Solo aparecen los usuarios que ya entraron a la app.</span>}
+    </div>}
+    {pasar.isError && <p className="mt-1 text-xs text-rose-500">{(pasar.error as Error).message}</p>}
+  </div>;
+}
 const estadoFicha: Record<string, string> = { pending: 'pendiente', rejected: 'rechazada', missing: 'sin ficha', unknown: 'sin confirmar' };
 const etapaFicha: Record<string, string> = { back_office: 'Back office', diseno: 'Diseño', legales: 'Legales', insumos: 'Insumos', aprobacion: 'Aprobación', completa: 'Completa' };
 function FrenadaPor({ fichas }: { fichas: FichaQueFrena[] }) {
@@ -237,7 +274,9 @@ export function OrdenesPage() {
   const [tab, setTab] = useState<'todas' | 'procesadas' | 'bloqueadas'>(params.get('estado') === 'blocked' ? 'bloqueadas' : 'todas');
   const [q, setQ] = useState(params.get('q') ?? ''), [abierta, setAbierta] = useState<string | null>(null), [importar, setImportar] = useState(false);
   const mapa = useMemo(() => new Map((datos.data ?? []).map((d) => [d.id, d])), [datos.data]);
-  const esMia = (id: string) => { const m = mapa.get(id)?.mercado; return !m || m === 'Sin identificar' || mios.has(m); };
+  const yo = useUsuarios().data?.yo;
+  // Si alguien se la pasó a una persona, es de esa persona; si no, se decide por "Mis clientes".
+  const esMia = (id: string) => { const d = mapa.get(id); if (d?.responsable?.asignada) return d.responsable.personas[0]?.subject === yo; const m = d?.mercado; return !m || m === 'Sin identificar' || mios.has(m); };
   const todas = (ordenes.data ?? []).filter((o) => !verMias || esMia(o.id));
   const filtradas = todas.filter((o) => (tab === 'todas' || (tab === 'bloqueadas' ? o.status === 'blocked' : ['review', 'approved', 'csv_generated', 'completed'].includes(o.status)))
     && (!q || [o.orderNumber, o.client, mapa.get(o.id)?.mercado, ...(mapa.get(o.id)?.frenadaPor ?? []).map((f) => f.sku)].some((x) => x?.toLowerCase().includes(q.toLowerCase()))));
@@ -267,10 +306,10 @@ export function OrdenesPage() {
     </div>
     <div className={`${card} overflow-x-auto`}>
       <table className="w-full text-sm">
-        <thead><tr className={`text-left text-[11px] uppercase tracking-wider ${muted}`}>{['Orden', 'Importador', 'Mercado', 'Formato', 'Líneas', 'Valor', 'Estado', 'En este paso', 'Frenada por', 'Recibida'].map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead>
+        <thead><tr className={`text-left text-[11px] uppercase tracking-wider ${muted}`}>{['Orden', 'Importador', 'Mercado', 'Responsable', 'Formato', 'Líneas', 'Valor', 'Estado', 'En este paso', 'Frenada por', 'Recibida'].map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead>
         <tbody>{filtradas.map((o) => { const d = mapa.get(o.id); return <tr key={o.id} onClick={() => setAbierta(o.id)} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50 dark:border-[#1c2b36] dark:hover:bg-[#142230]">
           <td className={`px-4 py-3 font-mono font-semibold ${strong}`}>{o.orderNumber || 'Sin número'}</td><td className="px-4 py-3">{o.client || <span className={muted}>Sin identificar</span>}</td>
-          <td className="px-4 py-3">{d?.mercado ?? '—'}</td><td className="px-4 py-3">{d?.formato ?? '—'}</td><td className="px-4 py-3">{d?.lineas ?? '—'}</td>
+          <td className="px-4 py-3">{d?.mercado ?? '—'}</td><td className="px-4 py-3">{nombresResp(d?.responsable) || <span className={muted}>Sin asignar</span>}</td><td className="px-4 py-3">{d?.formato ?? '—'}</td><td className="px-4 py-3">{d?.lineas ?? '—'}</td>
           <td className="px-4 py-3">{d?.valor === null || !d ? <span className={muted}>—</span> : usd(d.valor, d.moneda ?? 'US$')}</td><td className="px-4 py-3"><Estado s={o.status} /></td>
           <td className={`whitespace-nowrap px-4 py-3 ${o.status === 'blocked' ? 'font-semibold text-amber-500' : muted}`} title={d?.statusSince ? 'Desde ' + fechaHora(d.statusSince) : undefined}>{transcurrido(d?.statusSince)}</td>
           <td className="px-4 py-3"><FrenadaPor fichas={d?.frenadaPor ?? []} /></td>
@@ -492,7 +531,7 @@ function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
       <button onClick={onClose} className="absolute right-4 top-4 text-slate-400 hover:text-slate-200" aria-label="Cerrar"><X /></button>
       {!d ? <div className={muted}>Cargando…</div> : <div className="space-y-5">
         <div><h2 className={`pr-8 text-xl font-bold ${strong}`}>{d.orden.order_number || 'OC sin número'} · {d.orden.client || 'Cliente sin identificar'}</h2>
-          <p className={`text-sm ${muted}`}>{d.orden.mercado} · recibida {fechaHora(d.orden.received_at)} · {d.orden.formato}</p></div>
+          <p className={`text-sm ${muted}`}>{d.orden.mercado} · recibida {fechaHora(d.orden.received_at)} · {d.orden.formato}</p><ResponsableOc id={id} /></div>
         <ProximoPaso id={id} d={d} />
         {d.correo && <details className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm dark:border-[#1f2f3a] dark:bg-[#0b141b]">
           <summary className="cursor-pointer font-semibold">Correo: {d.correo.asunto ?? '—'}</summary>

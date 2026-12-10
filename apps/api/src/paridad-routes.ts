@@ -6,6 +6,7 @@ import { borradorWorknet, cargarHistorial } from './worknet-draft';
 import { aplicarCoincidencias, claveProducto } from './coincidencias';
 import { clienteAprendido, guardarClienteAprendido } from './cliente-aprendido';
 import { parejaConsolidada } from './consolidadas';
+import { asignarOrden, registrarUsuario, responsables, usuariosApp, type Responsable } from './asignacion';
 import { CODIGO_WORKNET as CODIGO_WORKNET_ESTRICTO, explorarCatalogoQms } from './loyal-qms';
 import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
@@ -77,7 +78,7 @@ const etiquetaFormato = (mime: string | null) => {
 /** Ficha que frena una OC bloqueada: estado en la OC y, si se sigue internamente, etapa y desde cuándo. */
 type FichaQueFrena = { sku: string; estado: string; estadoLoyal: string | null; etapa: string | null; etapaDesde: string | null };
 type FilaOrden = { id: string; status: string; client: string | null; origin: string; formato: string; valor: number | null; moneda: string | null; mercado: string; lineas: number;
-  statusSince: string | null; frenadaPor: FichaQueFrena[] };
+  statusSince: string | null; frenadaPor: FichaQueFrena[]; responsable?: Responsable };
 
 /** Formato del documento, valor total, moneda y mercado de cada OC (para bandeja y resumen). */
 export async function datosOrdenes(env: Bindings): Promise<FilaOrden[]> {
@@ -121,12 +122,14 @@ export async function datosOrdenes(env: Bindings): Promise<FilaOrden[]> {
     const r = (await env.DB.prepare(`SELECT code, market FROM worknet_product_catalog WHERE market IS NOT NULL AND market <> '' AND code IN (${lote.map(() => '?').join(',')})`).bind(...lote).all<{ code: string; market: string }>()).results ?? [];
     for (const x of r) mercadoSku.set(x.code, x.market);
   }
-  return ordenes.map((o) => {
+  const filas = ordenes.map((o) => {
     const l = lin.get(o.id);
     const mercado = (o.client && mercadosPorNombre.get(o.client.toLowerCase())) || mercadosPorLista.get(o.id) || mercadoPorCodigoCliente(o.client) || (l?.sku && mercadoSku.get(l.sku)) || 'Sin identificar';
     return { id: o.id, status: o.status, client: o.client, origin: o.origin, formato: etiquetaFormato(docPorOrden.get(o.id) ?? null), valor: l?.valor != null ? Math.round(l.valor * 100) / 100 : null, moneda: l?.moneda ?? null, mercado, lineas: Number(l?.n ?? 0),
       statusSince: o.status_since, frenadaPor: frenosPorOrden.get(o.id) ?? [] };
   });
+  const resp = await responsables(env, filas);
+  return filas.map((x) => ({ ...x, responsable: resp.get(x.id) }));
 }
 
 routes.get('/expo/ordenes-datos', async (c) => {
@@ -152,6 +155,7 @@ routes.get('/expo/mis-clientes', async (c) => {
   try {
     requirePermission(c.get('actor'), 'orders.read');
     const yo = c.get('actor').subject;
+    await registrarUsuario(c.env, yo, c.get('actor').displayName);
     const [mios, todos, disponibles] = await Promise.all([
       c.env.DB.prepare('SELECT mercado FROM usuario_clientes WHERE actor_subject = ? ORDER BY mercado').bind(yo).all<{ mercado: string }>().then((r) => (r.results ?? []).map((x) => x.mercado)).catch(() => [] as string[]),
       c.env.DB.prepare('SELECT mercado, COUNT(*) n FROM usuario_clientes WHERE actor_subject <> ? GROUP BY mercado').bind(yo).all<{ mercado: string; n: number }>().then((r) => r.results ?? []).catch(() => []),
@@ -161,6 +165,28 @@ routes.get('/expo/mis-clientes', async (c) => {
     const otros = new Map(todos.map((x) => [x.mercado, Number(x.n)]));
     const nombres = [...new Set([...listas.map((x) => x.market), ...disponibles, ...mios])].filter((m) => m && m !== 'Sin identificar').sort((a, b) => a.localeCompare(b));
     return c.json({ mios, mercados: nombres.map((m) => ({ mercado: m, otrosUsuarios: otros.get(m) ?? 0 })) });
+  } catch (e) { return fail(c, e); }
+});
+// ───────────────────────── Responsable de cada OC: se puede pasar a otro usuario de la app
+routes.get('/expo/usuarios', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'orders.read');
+    await registrarUsuario(c.env, c.get('actor').subject, c.get('actor').displayName);
+    return c.json({ yo: c.get('actor').subject, usuarios: await usuariosApp(c.env) });
+  } catch (e) { return fail(c, e); }
+});
+routes.post('/expo/ordenes/:id/asignar', async (c) => {
+  try {
+    requirePermission(c.get('actor'), 'orders.write');
+    const actor = c.get('actor'), id = c.req.param('id');
+    const b = z.object({ subject: z.string().trim().min(1).max(200), nota: z.string().trim().max(300).optional() }).parse(await c.req.json());
+    const o = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+    if (!o) return c.json({ error: 'La OC no existe' }, 404);
+    const destino = (await usuariosApp(c.env)).find((u) => u.subject === b.subject);
+    if (!destino) return c.json({ error: 'Ese usuario todavía no entró a la app' }, 400);
+    await asignarOrden(c.env, id, destino.subject, actor.subject, b.nota || null);
+    await new Store(c.env).audit(actor.subject, 'order.reassigned', 'order', id, { a: destino.nombre, nota: b.nota ?? null });
+    return c.json({ ok: true, responsable: destino });
   } catch (e) { return fail(c, e); }
 });
 routes.put('/expo/mis-clientes', async (c) => {
@@ -209,7 +235,7 @@ const textoAccion: Record<string, string> = {
   'email.archive_pending': 'Correo original sin archivar', 'order.created': 'OC registrada', 'order.corrected': 'OC corregida', 'order.price_list_selected': 'Lista de precios confirmada',
   'erp.masters_imported': 'Maestros del ERP importados', 'agent.created': 'Agente creado', 'agent.updated': 'Agente modificado', 'agent.instructions_versioned': 'Instrucciones del agente actualizadas',
   'agent.smoke_test': 'Prueba de IA', 'catalog.created': 'Producto agregado al maestro', 'catalog.updated': 'Producto del maestro modificado', 'price_list.created': 'Lista de precios creada',
-  'price_list.updated': 'Lista de precios modificada', 'order.client_chosen': 'Cliente de la OC elegido por una persona', 'csv.daily_downloaded': 'CSV del día del cliente descargado', 'csv.worknet_format_validated': 'Formato Worknet validado', 'graph.manual_poll': 'Consulta manual del buzón', 'csv.draft_edited': 'Borrador CSV corregido', 'user.clients_updated': 'Clientes asignados actualizados', 'allocations.imported': 'Histórico de allocations actualizado', 'order.products_matched': 'Productos traducidos a códigos Worknet', 'order.products_rematched': 'Códigos recalculados con el histórico', 'order.products_match_failed': 'No se pudieron traducir los productos',
+  'price_list.updated': 'Lista de precios modificada', 'order.client_chosen': 'Cliente de la OC elegido por una persona', 'order.reassigned': 'OC pasada a otro usuario', 'csv.daily_downloaded': 'CSV del día del cliente descargado', 'csv.worknet_format_validated': 'Formato Worknet validado', 'graph.manual_poll': 'Consulta manual del buzón', 'csv.draft_edited': 'Borrador CSV corregido', 'user.clients_updated': 'Clientes asignados actualizados', 'allocations.imported': 'Histórico de allocations actualizado', 'order.products_matched': 'Productos traducidos a códigos Worknet', 'order.products_rematched': 'Códigos recalculados con el histórico', 'order.products_match_failed': 'No se pudieron traducir los productos',
 };
 const esDolar = (m?: string | null) => !m || /^(USD|US\$|U\$S|DOLAR(ES)?)$/i.test(m.trim());
 routes.get('/expo/resumen', async (c) => {

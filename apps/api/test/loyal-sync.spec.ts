@@ -106,3 +106,19 @@ describe('Catálogo de fichas de Loyal', () => {
     expect(r.corrida.error).toBe('Loyal entregó 1 de 6250 resultados');
   });
 });
+
+describe('Nombre de la ficha de Loyal', () => {
+  it('la consulta guarda el título de la ficha y la OC lo muestra junto al código', async () => {
+    const env = crearEnv(LOYAL);
+    const db = env.DB.raw;
+    const orderId = crypto.randomUUID();
+    db.prepare("INSERT INTO orders(id,order_number,client,status,origin,created_by,received_at) VALUES (?,'OC-7','987248EXP','blocked','graph','system','2026-12-01T10:00:00Z')").run(orderId);
+    db.prepare("INSERT INTO order_lines(id,order_id,sku,description,quantity,unit,unit_price,currency,technical_status,sort_order) VALUES (?,?,'5964-25-248','ALAMS ARG CABSV',10,'cajas',30,'USD','pending',0)").run(crypto.randomUUID(), orderId);
+    loyalFalso(() => ({ results: [accion('5964-25-248', 'Cumplida', CUMPLIDA, 'Alamos Cabernet Sauvignon 2025 - <B>Gallo Canada</B> b/liviana')] }));
+    expect((await app.request('/api/expo/loyal/actualizar', { method: 'POST', headers: H }, env)).status).toBe(200);
+    expect(db.prepare("SELECT titulo, sufijo_cliente, cumplida FROM catalogo_loyal WHERE codigo = '5964-25-248'").get())
+      .toEqual({ titulo: 'Alamos Cabernet Sauvignon 2025 - Gallo Canada b/liviana', sufijo_cliente: '248', cumplida: 1 });
+    const v = await (await app.request(`/api/expo/ordenes/${orderId}/vista`, { headers: COOKIE }, env)).json() as any;
+    expect(v.lineas[0].nombreLoyal).toBe('Alamos Cabernet Sauvignon 2025 - Gallo Canada b/liviana');
+  });
+});

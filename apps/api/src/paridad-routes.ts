@@ -257,7 +257,7 @@ routes.get('/expo/ordenes/:id/vista', async (c) => {
     const o = await env.DB.prepare('SELECT id, order_number, client, issued_at, received_at, status, origin, notes FROM orders WHERE id = ?').bind(id).first<any>();
     if (!o) throw new Error('NOT_FOUND');
     const lineas = (await env.DB.prepare(`SELECT l.id, l.sku, l.description, l.quantity, l.unit, l.unit_price, l.currency, l.technical_status, l.loyal_state, l.client_sku, l.match_code, l.match_confidence, l.match_candidates, l.price_source,
-        h.producto, h.cosecha FROM order_lines l LEFT JOIN historial_productos h ON h.codigo = l.sku WHERE l.order_id = ? ORDER BY l.sort_order`).bind(id).all<any>().catch(async () =>
+        h.producto, h.cosecha, (SELECT k.titulo FROM catalogo_loyal k WHERE k.codigo = trim(l.sku)) nombre_loyal FROM order_lines l LEFT JOIN historial_productos h ON h.codigo = l.sku WHERE l.order_id = ? ORDER BY l.sort_order`).bind(id).all<any>().catch(async () =>
       env.DB.prepare('SELECT id, sku, description, quantity, unit, unit_price, currency, technical_status FROM order_lines WHERE order_id = ? ORDER BY sort_order').bind(id).all<any>())).results ?? [];
     const datos = (await datosOrdenes(env)).find((d) => d.id === id);
     const rec = await env.DB.prepare('SELECT sender_address, subject, received_at FROM received_emails WHERE order_id = ? LIMIT 1').bind(id).first<any>();
@@ -288,7 +288,7 @@ routes.get('/expo/ordenes/:id/vista', async (c) => {
           : l.match_code && l.sku !== l.match_code ? 'a_confirmar' : !/^\d{2,5}-\d{2}-\d{3}$/.test(String(l.sku).trim()) ? 'sin_codigo' : 'ficha_sin_confirmar';
         return { id: l.id, productoOc: l.client_sku && l.client_sku !== l.sku ? `${l.description || l.client_sku}` : l.description || l.sku, codigoOc: l.client_sku ?? null, codigo: l.sku, sugerido: l.match_code ?? null,
           confianza: l.match_confidence ?? null, motivo: cand?.motivo ?? null, candidatos: cand?.candidatos ?? [], productoWorknet: l.producto ?? null, cosecha: l.cosecha ?? null,
-          cajas: Number(l.quantity), precio: l.unit_price, moneda: l.currency, origenPrecio: l.price_source ?? null, estado, estadoLoyal: l.loyal_state ?? null };
+          cajas: Number(l.quantity), precio: l.unit_price, moneda: l.currency, origenPrecio: l.price_source ?? null, estado, estadoLoyal: l.loyal_state ?? null, nombreLoyal: l.nombre_loyal ?? null };
       }),
     });
   } catch (e) { return fail(c, e); }
@@ -538,7 +538,7 @@ routes.get('/expo/fichas', async (c) => {
     requirePermission(c.get('actor'), 'orders.read');
     const creadas = await sincronizarFichas(c.env, 'system');
     const sla = (await leerAjustes(c.env)).fichas_sla_dias;
-    const rows = (await c.env.DB.prepare(`SELECT f.*, COALESCE(f.product_name, (SELECT c.description FROM worknet_product_catalog c WHERE c.code = f.sku)) product_name, (SELECT COUNT(DISTINCT l.order_id) FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE l.sku = f.sku AND o.status IN ('review','blocked')) oc_afectadas
+    const rows = (await c.env.DB.prepare(`SELECT f.*, COALESCE(f.product_name, (SELECT c.description FROM worknet_product_catalog c WHERE c.code = f.sku)) product_name, (SELECT k.titulo FROM catalogo_loyal k WHERE k.codigo = trim(f.sku)) nombre_loyal, (SELECT COUNT(DISTINCT l.order_id) FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE l.sku = f.sku AND o.status IN ('review','blocked')) oc_afectadas
       FROM fichas_seguimiento f ORDER BY f.stage_since`).all<any>()).results ?? [];
     const ahora = Date.now();
     const fichas = rows.map((f) => {

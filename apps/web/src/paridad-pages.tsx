@@ -82,7 +82,7 @@ export function PasosAgente({ orderId }: { orderId: string }) {
 }
 
 // ───────────────────────── Fichas técnicas
-type Ficha = { id: string; sku: string; client_code: string | null; product_name: string | null; stage: string; loyal_state?: string | null; owner: string | null; stage_since: string; dias_en_etapa: number; fuera_sla: boolean; oc_afectadas: number };
+type Ficha = { id: string; sku: string; client_code: string | null; product_name: string | null; nombre_loyal?: string | null; stage: string; loyal_state?: string | null; owner: string | null; stage_since: string; dias_en_etapa: number; fuera_sla: boolean; oc_afectadas: number };
 const nombreEtapa: Record<string, string> = { back_office: 'Back office', diseno: 'Diseño y Desarrollo', legales: 'Legales', insumos: 'Insumos', aprobacion: 'Aprobación', completa: 'Completa' };
 const haceCuanto = (s: string | null | undefined) => {
   if (!s) return 'nunca';
@@ -160,7 +160,7 @@ export function Fichas() {
             <div className="mb-2 flex justify-between text-xs font-bold uppercase tracking-wide text-slate-600"><span>{nombreEtapa[e]}</span><span>{items.length}</span></div>
             <div className="space-y-2">{items.map((f) => <button key={f.id} onClick={() => setAbierta(f.id)} className="w-full rounded-lg border bg-white p-3 text-left text-sm shadow-sm hover:border-brand-500">
               <div className="font-semibold">{f.sku}</div>
-              <div className="truncate text-xs text-slate-600">{f.product_name || 'Sin descripción'}</div>{f.loyal_state && <div className={`mt-1 text-xs font-semibold ${f.loyal_state === 'Cumplida' ? 'text-emerald-700' : 'text-amber-700'}`}>Loyal: {f.loyal_state}</div>}
+              <div className="truncate text-xs text-slate-600" title={f.nombre_loyal || f.product_name || undefined}>{f.nombre_loyal || f.product_name || 'Sin descripción'}</div>{f.loyal_state && <div className={`mt-1 text-xs font-semibold ${f.loyal_state === 'Cumplida' ? 'text-emerald-700' : 'text-amber-700'}`}>Loyal: {f.loyal_state}</div>}
               <div className="mt-2 flex items-center justify-between text-xs"><span className={f.fuera_sla ? 'font-semibold text-red-700' : 'text-slate-500'}><Clock3 size={12} className="mr-1 inline" />{f.dias_en_etapa} d</span>{f.oc_afectadas > 0 && <span className="text-amber-800">{f.oc_afectadas} OC</span>}</div>
             </button>)}</div>
           </div>;
@@ -177,7 +177,7 @@ function DetalleFicha({ id, onClose }: { id: string; onClose: () => void }) {
   const refrescar = () => { qc.invalidateQueries({ queryKey: ['ficha', id] }); qc.invalidateQueries({ queryKey: ['fichas'] }); };
   const accion = useMutation({ mutationFn: ({ path, body }: { path: string; body: unknown }) => api(`/expo/fichas/${id}/${path}`, { method: 'POST', body: JSON.stringify(body) }), onSuccess: () => { setPedido(''); setNota(''); setResponsable(null); refrescar(); } });
   const f = q.data?.ficha;
-  return <EditorDrawer title={f ? `Ficha ${f.sku}` : 'Ficha'} subtitle={f?.product_name ?? undefined} onClose={onClose} busy={accion.isPending} wide>
+  return <EditorDrawer title={f ? `Ficha ${f.sku}` : 'Ficha'} subtitle={f?.nombre_loyal ?? f?.product_name ?? undefined} onClose={onClose} busy={accion.isPending} wide>
     {!q.data ? <Loading /> : <div className="space-y-5 text-sm">
       <div className="flex flex-wrap gap-1">{['back_office', 'diseno', 'legales', 'insumos', 'aprobacion', 'completa'].map((e) =>
         <button key={e} disabled={accion.isPending || f!.stage === e} onClick={() => accion.mutate({ path: 'etapa', body: { etapa: e, nota: nota || undefined } })}

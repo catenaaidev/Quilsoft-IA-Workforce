@@ -1,5 +1,6 @@
 import type { Bindings } from './types';
 import { explorarCatalogoQms } from './loyal-qms';
+import type { LoyalResult } from './loyal';
 import { Store } from './store';
 
 /**
@@ -21,6 +22,21 @@ const esAccion = (s: string | null) => (s ?? '').normalize('NFD').replace(/[̀-�
 export type FichaCatalogo = { codigo: string; titulo: string; sufijo: string; estado: string | null; cumplida: boolean };
 
 /** De las filas del buscador, solo las fichas de producto (exportada para pruebas). */
+/**
+ * Lo que devuelve cada consulta puntual a Loyal (botón, revisión cada 30 min, "Consultar Loyal" de una OC) también
+ * actualiza el catálogo: nombre y estado de la ficha quedan al día sin esperar la lectura nocturna.
+ */
+export function guardarFichasConsultadas(env: Bindings, resultados: LoyalResult[]): D1PreparedStatement[] {
+  return resultados.filter((r) => r.source === 'loyal-api' && r.title && ['approved', 'pending'].includes(r.status)).flatMap((r) => {
+    const m = CODIGO_FICHA.exec(r.sku.trim());
+    if (!m) return [];
+    return [env.DB.prepare(
+      `INSERT INTO catalogo_loyal(codigo, titulo, sufijo_cliente, estado, cumplida, actualizado) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(codigo) DO UPDATE SET titulo = excluded.titulo, estado = excluded.estado, cumplida = excluded.cumplida, actualizado = excluded.actualizado`,
+    ).bind(r.sku.trim(), r.title!, m[3], r.stage ?? null, r.status === 'approved' ? 1 : 0, new Date().toISOString())];
+  });
+}
+
 export function fichasDeProducto(filas: { codigo: string | null; titulo: string | null; formulario: string | null; estado: string | null; estadoI18n: string | null }[]): FichaCatalogo[] {
   const out: FichaCatalogo[] = [];
   for (const f of filas) {

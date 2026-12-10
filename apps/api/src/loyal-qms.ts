@@ -163,9 +163,11 @@ export function interpretarBusqueda(sku: string, body: unknown): LoyalResult {
   if (acciones.some((x) => typeof x.status_i18n !== 'string' || typeof x.state !== 'string'))
     return { sku, status: 'unknown', source: 'loyal-api', blockReason: 'Respuesta de Loyal QMS sin estado verificable' };
   const abiertas = acciones.filter((x) => x.status_i18n !== COMPLETA);
-  if (!abiertas.length) return { sku, status: 'approved', source: 'loyal-api', stage: String(acciones[0].state).slice(0, 120) };
+  // Nombre de la ficha tal como figura en Loyal (p. ej. "Alamos Cabernet Sauvignon 2025 - Gallo Canada b/liviana").
+  const title = String(acciones[0].title ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, 200) || undefined;
+  if (!abiertas.length) return { sku, status: 'approved', source: 'loyal-api', stage: String(acciones[0].state).slice(0, 120), title };
   const etapa = String(abiertas[0].state).slice(0, 120);
-  return { sku, status: 'pending', source: 'loyal-api', stage: etapa, blockReason: `Ficha en curso en Loyal QMS: ${etapa}` };
+  return { sku, status: 'pending', source: 'loyal-api', stage: etapa, title, blockReason: `Ficha en curso en Loyal QMS: ${etapa}` };
 }
 
 export async function consultarQms(env: Bindings, sku: string): Promise<LoyalResult> {

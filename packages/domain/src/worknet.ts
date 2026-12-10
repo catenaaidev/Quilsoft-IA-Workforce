@@ -45,10 +45,11 @@ export const COL = {
 } as const;
 
 /**
- * Columnas que nunca aparecen vacías en los CSV reales. Fecha PI y Fecha Req. Carga
- * figuran vacías en CSV que sí se cargaron (Shinsegae), así que no se exigen.
+ * Columnas obligatorias del CSV. Fecha PI puede ir vacía (hay CSV reales cargados así).
+ * Fecha Req. Carga la define el equipo y es obligatoria: sin esa fecha la OC no pasa al CSV
+ * (regla confirmada con Exportación, aunque algunos CSV viejos como Shinsegae la tengan vacía).
  */
-export const WORKNET_REQUIRED = [0, 2, 4, 5, 6, 7, 10, 11, 12, 13, 15, 16, 17, 18, 19] as const;
+export const WORKNET_REQUIRED = [0, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 15, 16, 17, 18, 19] as const;
 
 /** 'sugerido': el último valor que usó el cliente cuando el historial no es unánime; una persona lo revisa. */
 export type Origen = 'oc' | 'historial' | 'regla' | 'persona' | 'sugerido' | 'pendiente';

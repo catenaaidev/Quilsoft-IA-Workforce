@@ -147,7 +147,7 @@ describe('Lectura automática del buzón (Microsoft Graph, solo lectura)', () =>
 
 describe('Borrador y CSV oficial Worknet', () => {
   async function ordenProcesada() {
-    env.AI = crearAI({ [MODELO_ECONOMICO_DEFECTO]: [respuesta(ORDEN_OK)] });
+    env.AI = crearAI({ [MODELO_ECONOMICO_DEFECTO]: [respuesta({ ...ORDEN_OK, requestedLoadAt: '2026-12-28' })] });
     const { orderId, documentId } = crearOrdenConDocumento('application/pdf', '%PDF-1.4');
     await processDocument(env, orderId, documentId);
     return orderId;
@@ -161,8 +161,8 @@ describe('Borrador y CSV oficial Worknet', () => {
     expect(b.columns).toHaveLength(22);
     expect(b.client.code).toBe('999001EXP');
     expect(b.rows[0].slice(4, 11)).toEqual(['999001EXP', '511', '45', '43', '10', 'CLASS MB', '285-24-407']);
-    expect(b.rows[0][3]).toBe(''); // la fecha de carga sale de la OC; no se calcula por regla
-    expect(b.origins[0][3]).toBe('pendiente');
+    expect(b.rows[0][3]).toBe('28/12/2026'); // la fecha de carga sale de la OC; no se calcula por regla
+    expect(b.origins[0][3]).toBe('oc');
     expect(b.missing).toEqual([]);
   });
 
@@ -229,7 +229,7 @@ describe('Borrador y CSV oficial Worknet', () => {
     expect(csv.charCodeAt(0)).not.toBe(0xfeff);
     expect(csv.split('\r\n')[0].split(';')).toHaveLength(21);
     const hoy = new Date(), pi = `${hoy.getUTCDate()}/${hoy.getUTCMonth() + 1}/${hoy.getUTCFullYear()}`; // Fecha PI = hoy (≥ Fecha PO)
-    expect(csv.split('\r\n')[1]).toBe(`TEST002P-1VF;${pi};20/11/2026;;999001EXP;511;45;43;10;285-24-407;77;140;76,4;10;2;2;1;FOB;70;1X40' ARMAR 2 PALLETS;`);
+    expect(csv.split('\r\n')[1]).toBe(`TEST002P-1VF;${pi};20/11/2026;28/12/2026;999001EXP;511;45;43;10;285-24-407;77;140;76,4;10;2;2;1;FOB;70;1X40' ARMAR 2 PALLETS;`);
     // El CSV aprobado queda como historial oficial para los próximos pedidos.
     const fuente = env.DB.raw.prepare("SELECT id, filename FROM workforce_import_sources WHERE id LIKE 'app-%'").get() as any;
     expect(fuente.filename).toContain('Aprobado en la app');
@@ -353,5 +353,15 @@ describe('Importar correo a mano (.eml o adjunto), sin buzón conectado', () => 
     const res = await app.request('/api/correos/importar', { method: 'POST', headers: { ...COOKIE, origin: 'http://localhost' }, body: fd }, env);
     expect([200, 403]).toContain(res.status);
     if (res.status === 200) expect(env.DB.raw.prepare('SELECT COUNT(*) n FROM orders').get().n).toBe(1); // "usuario" = operador: puede registrar OC
+  });
+});
+
+describe('Fecha requerida de carga', () => {
+  it('sin fecha de carga la OC no pasa al CSV: queda como dato a completar', async () => {
+    env.AI = crearAI({ [MODELO_ECONOMICO_DEFECTO]: [respuesta(ORDEN_OK)] });
+    const { orderId, documentId } = crearOrdenConDocumento('application/pdf', '%PDF-1.4');
+    await processDocument(env, orderId, documentId);
+    const b = await (await app.request(`/api/orders/${orderId}/csv-draft?preview=1`, { headers: COOKIE }, env)).json() as any;
+    expect(b.missing).toContain('Linea 1: Fecha Req. Carga');
   });
 });

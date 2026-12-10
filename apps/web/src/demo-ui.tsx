@@ -419,7 +419,6 @@ type CsvDelDia = { fecha: string; grupos: { codCliente: string; cliente: string;
 function ProximoPaso({ id, d }: { id: string; d: Vista }) {
   const qc = useQueryClient();
   const csv = useQuery({ queryKey: ['csv-preview', id], queryFn: () => api<{ missing: string[]; origins?: string[][] }>(`/orders/${id}/csv-draft?preview=1`), retry: false, refetchInterval: 15000, enabled: d.lineas.length > 0 });
-  const [referencia, setReferencia] = useState('');
   const refrescar = () => { for (const k of [['vista', id], ['pasos', id], ['csv-preview', id], ['orders'], ['expo-ordenes-datos'], ['csv-del-dia']]) qc.invalidateQueries({ queryKey: k }); };
   const accion = useMutation({ mutationFn: (x: { path: string; body?: unknown }) => api(x.path, { method: 'POST', body: x.body ? JSON.stringify(x.body) : undefined }), onSettled: refrescar });
   const s = d.orden.status;
@@ -434,7 +433,7 @@ function ProximoPaso({ id, d }: { id: string; d: Vista }) {
   type Item = { t: string; hecho: boolean; detalle?: string; boton?: React.ReactNode };
   const parejaFrenada = !!d.consolidadaCon && ['received', 'processing', 'blocked', 'error'].includes(d.consolidadaCon.status);
   // Un CSV por cliente y por día: si hoy se generaron otras OC del mismo cliente, se cargan en un solo archivo.
-  const dia = useQuery({ queryKey: ['csv-del-dia'], queryFn: () => api<CsvDelDia>('/expo/csv-del-dia'), enabled: s === 'csv_generated', retry: false });
+  const dia = useQuery({ queryKey: ['csv-del-dia'], queryFn: () => api<CsvDelDia>('/expo/csv-del-dia'), enabled: ['csv_generated', 'completed'].includes(s), retry: false });
   const grupo = dia.data?.grupos.find((g) => g.ordenes.some((o) => o.id === id));
   const btn = (texto: string, onClick: () => void, primario = true) => <button type="button" disabled={accion.isPending} onClick={onClick} className={primario ? accentBtn : ghostBtn}>{accion.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}{texto}</button>;
   // Solo aparece cuando la app no reconoció al cliente (o ya se eligió a mano).
@@ -442,6 +441,7 @@ function ProximoPaso({ id, d }: { id: string; d: Vista }) {
   const pasoCliente: Item[] = d.orden.mercado === 'Sin identificar' || d.clienteElegido || sinCodigo > 0 ? [{ t: 'Cliente de la OC', hecho: cerrada || !!d.clienteElegido || (d.orden.mercado !== 'Sin identificar' && sinCodigo === 0),
     detalle: d.clienteElegido ? `Cliente: ${d.clienteElegido.cliente}` : '¿De qué cliente es esta OC? Elegilo una vez y la app lo recuerda para las próximas.',
     boton: <ElegirCliente id={id} onListo={refrescar} /> }] : [];
+  const descargar = <a href={grupo ? `/api/expo/csv-del-dia/descargar?fecha=${dia.data!.fecha}&cliente=${encodeURIComponent(grupo.codCliente)}` : `/api/orders/${id}/csv`} className={accentBtn}><Download size={15} />{grupo ? `Descargar ${grupo.archivo}` : 'Descargar CSV'}</a>;
   const items: Item[] = [
     ...pasoCliente,
     { t: 'Códigos de producto', hecho: cerrada || sinCodigo === 0, detalle: sinCodigo ? `Elegí el código Worknet de ${plural(sinCodigo, 'producto', 'productos')} (queda aprendido para la próxima).` : undefined, boton: btn('Ir a los productos', () => ir('productos')) },
@@ -452,11 +452,7 @@ function ProximoPaso({ id, d }: { id: string; d: Vista }) {
     { t: 'Aprobación', hecho: cerrada, detalle: parejaFrenada ? `OC consolidada con ${d.consolidadaCon!.order_number}: se frenan y se cargan juntas. Falta que esa parte tenga sus fichas "Cumplida".` : sugeridos ? `Revisá los ${sugeridos} datos en naranja del CSV (son sugerencias) y aprobá.` : 'Todo listo: revisá el CSV y aprobá.',
       // Si quedó "bloqueada" aunque las fichas ya estén, primero se vuelve a consultar Loyal (eso la desbloquea).
       boton: s === 'blocked' ? btn('Consultar Loyal y desbloquear', () => accion.mutate({ path: `/orders/${id}/check-loyal` })) : btn('Aprobar OC', () => accion.mutate({ path: `/orders/${id}/approve` })) },
-    { t: 'CSV para Worknet', hecho: ['csv_generated', 'completed'].includes(s), detalle: 'Generá el CSV final.', boton: btn('Generar CSV', () => accion.mutate({ path: `/orders/${id}/csv` })) },
-    { t: 'Cargado en Worknet', hecho: s === 'completed', detalle: grupo ? `Descargá ${grupo.archivo} (${grupo.ordenes.length === 1 ? 'la OC' : `las ${grupo.ordenes.length} OC`} de ${grupo.cliente} de hoy), cargalo en Worknet y avisá acá con el número de pedido de Worknet.` : 'Descargá el CSV, cargalo en Worknet y avisá acá con el número de pedido de Worknet.',
-      boton: <div className="flex flex-wrap items-center gap-2"><a href={grupo ? `/api/expo/csv-del-dia/descargar?fecha=${dia.data!.fecha}&cliente=${encodeURIComponent(grupo.codCliente)}` : `/api/orders/${id}/csv`} className={ghostBtn}><Download size={15} />{grupo ? grupo.archivo : 'Descargar CSV'}</a>
-        <input value={referencia} onChange={(e) => setReferencia(e.target.value)} placeholder="Nº de pedido en Worknet" aria-label="Número de pedido en Worknet" className="w-44 rounded-lg border border-slate-300 bg-transparent px-2 py-2 text-sm dark:border-[#2a3b47]" />
-        <button type="button" disabled={accion.isPending || referencia.trim().length < 3} className={accentBtn} onClick={() => accion.mutate(grupo ? { path: '/expo/csv-del-dia/cargado', body: { fecha: dia.data!.fecha, cliente: grupo.codCliente, confirmedManualUpload: true, reference: referencia.trim() } } : { path: `/orders/${id}/complete`, body: { confirmedManualUpload: true, reference: referencia.trim() } })}>Ya lo cargué</button></div> },
+    { t: 'Generar CSV', hecho: ['csv_generated', 'completed'].includes(s), detalle: 'Generá el CSV final.', boton: btn('Generar CSV', () => accion.mutate({ path: `/orders/${id}/csv` })) },
   ];
   // El paso que toca: el primero sin hacer. Mientras se lee el documento no hay nada que hacer.
   // Mientras se calcula el CSV no se marca ningún paso (evita mostrar uno equivocado unos segundos).
@@ -464,11 +460,11 @@ function ProximoPaso({ id, d }: { id: string; d: Vista }) {
   const actual = ['received', 'processing'].includes(s) || revisando ? -1 : items.findIndex((x) => !x.hecho);
   const titulo = s === 'error' ? 'No se pudo leer el documento: revisalo a mano.' : ['received', 'processing'].includes(s) ? 'Leyendo el documento… en un momento aparece todo.'
     : revisando ? 'Revisando la OC…'
-    : actual === -1 ? '¡Listo! Esta OC ya está cargada en Worknet.' : items[actual].detalle ?? items[actual].t;
+    : actual === -1 ? '¡Listo! El CSV está generado: descargalo y cargalo en Worknet.' : items[actual].detalle ?? items[actual].t;
   return <div className="rounded-xl border-2 border-teal-500/60 bg-teal-500/5 p-4">
     <p className="text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">Qué tenés que hacer ahora</p>
     <p className={`mt-1 text-lg font-bold ${strong}`}>{titulo}</p>
-    {actual >= 0 && <div className="mt-3">{items[actual].boton}</div>}
+    {actual >= 0 ? <div className="mt-3">{items[actual].boton}</div> : ['csv_generated', 'completed'].includes(s) && <div className="mt-3">{descargar}</div>}
     {accion.isError && <p className="mt-2 text-sm text-rose-500">{(accion.error as Error).message}</p>}
     <ol className="mt-4 grid gap-1 text-sm sm:grid-cols-2">{items.map((x, i) => <li key={x.t} className={`flex items-center gap-2 ${i === actual ? `font-semibold ${strong}` : muted}`}>
       {x.hecho ? <CheckCircle2 size={16} className="text-emerald-500" /> : i === actual ? <ArrowRight size={16} className="text-teal-500" /> : <Circle size={16} className="text-slate-400" />}{i + 1}. {x.t}</li>)}</ol>

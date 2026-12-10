@@ -2,6 +2,7 @@ import type { Bindings } from './types';
 import { checkLoyal, loyalConfigurado, type LoyalResult } from './loyal';
 import { Store } from './store';
 import { baseConsolidada } from './consolidadas';
+import { guardarFichasConsultadas } from './loyal-catalogo';
 
 /**
  * Cuándo se revalida Loyal sola: cada 30 min en horario laboral de Argentina (lun–vie, 8 a 19 h = 11 a 22 UTC)
@@ -74,6 +75,7 @@ export async function synchronizeLoyal(env: Bindings, actor = 'system', origen: 
     const approved = aprobadas.get(row.id)! && !(b && frenadaPorBase.get(b.base));
     if (row.status !== (approved ? 'review' : 'blocked')) cambios.push({ id: row.id, aprobada: approved });
   }
+  updates.push(...guardarFichasConsultadas(env, [...cache.values()]));
   for (let i = 0; i < updates.length; i += 100) await env.DB.batch(updates.slice(i, i + 100));
   for (const { id, aprobada } of cambios) {
     const record = await store.getOrder(id);

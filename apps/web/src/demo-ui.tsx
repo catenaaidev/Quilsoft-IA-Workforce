@@ -288,7 +288,7 @@ type Vista = {
   clienteElegido?: { sufijo: string; cliente: string } | null;
   consolidadaCon?: { id: string; order_number: string; status: string } | null;
   total: number;
-  lineas: { id: string; productoOc: string; codigoOc: string | null; codigo: string; sugerido: string | null; confianza: number | null; motivo: string | null; candidatos: { codigo: string; producto: string }[]; productoWorknet: string | null; cosecha: string | null; cajas: number; precio: number | null; moneda: string | null; origenPrecio: string | null; estado: string; estadoLoyal?: string | null }[];
+  lineas: { id: string; productoOc: string; codigoOc: string | null; codigo: string; sugerido: string | null; confianza: number | null; motivo: string | null; candidatos: { codigo: string; producto: string }[]; productoWorknet: string | null; nombreLoyal?: string | null; cosecha: string | null; cajas: number; precio: number | null; moneda: string | null; origenPrecio: string | null; estado: string; estadoLoyal?: string | null }[];
 };
 type Paso = { paso: string; estado: 'hecho' | 'en_curso' | 'pendiente' | 'error'; detalle: string };
 const estadoLinea: Record<string, [string, string]> = {
@@ -503,7 +503,7 @@ function PanelOrden({ id, onClose }: { id: string; onClose: () => void }) {
             <thead><tr className={`text-left text-[11px] uppercase tracking-wider ${muted}`}>{['Producto en la OC', 'Código Worknet', 'Conf.', 'Cosecha', 'Cajas', 'Precio', 'Estado'].map((h) => <th key={h} className="px-2 py-2 font-semibold">{h}</th>)}</tr></thead>
             <tbody>{d.lineas.map((l) => { const [t, c] = estadoLinea[l.estado] ?? [l.estado, '']; const conf = l.confianza === null ? null : Math.round(l.confianza * 100); return <tr key={l.id} className="border-t border-slate-100 align-top dark:border-[#1c2b36]">
               <td className="px-2 py-2.5"><div className={`font-semibold ${strong}`}>{l.productoOc}</div>{l.codigoOc && l.codigoOc !== l.codigo && <div className={`text-xs ${muted}`}>código del cliente: {l.codigoOc}</div>}</td>
-              <td className="px-2 py-2.5 font-mono text-xs">{/^\d{2,5}-\d{2}-\d{3}$/.test(l.codigo) ? l.codigo : l.sugerido ? <span title={l.motivo ?? ''}>{l.sugerido}?</span> : '—'}{l.productoWorknet && <div className={`font-sans ${muted}`}>{l.productoWorknet}</div>}
+              <td className="px-2 py-2.5 font-mono text-xs">{/^\d{2,5}-\d{2}-\d{3}$/.test(l.codigo) ? l.codigo : l.sugerido ? <span title={l.motivo ?? ''}>{l.sugerido}?</span> : '—'}{l.nombreLoyal ? <div className={`font-sans ${strong}`} title={l.productoWorknet ? `Worknet: ${l.productoWorknet}` : undefined}>{l.nombreLoyal}</div> : l.productoWorknet && <div className={`font-sans ${muted}`}>{l.productoWorknet}</div>}
                 {(l.estado === 'a_confirmar' || l.estado === 'sin_codigo') && (editable
                   ? <ElegirCodigo orderId={id} lineId={l.id} candidatos={l.candidatos} />
                   : l.candidatos.length > 1 && <div className={`font-sans text-[11px] ${muted}`}>o {l.candidatos.slice(1, 3).map((x) => x.codigo).join(', ')}</div>)}

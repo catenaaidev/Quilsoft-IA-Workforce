@@ -1,7 +1,7 @@
 import type { Bindings } from './types';
 import type { TechnicalStatus } from '@workforce/domain';
 import { consultarQms, qmsConfigurado } from './loyal-qms';
-export type LoyalResult={sku:string,status:TechnicalStatus,stage?:string,updatedAt?:string,blockReason?:string,source:'unconfigured'|'synthetic'|'loyal-api'};
+export type LoyalResult={sku:string,status:TechnicalStatus,stage?:string,/** Título de la ficha en Loyal (producto + cosecha + cliente). */title?:string,updatedAt?:string,blockReason?:string,source:'unconfigured'|'synthetic'|'loyal-api'};
 /** Loyal configurado: Loyal QMS (usuario técnico) o una API oficial con token. */
 export const loyalConfigurado=(env:Bindings)=>qmsConfigurado(env)||Boolean(env.LOYAL_LOOKUP_URL_TEMPLATE&&env.LOYAL_READ_TOKEN&&env.LOYAL_APPROVED_VALUE);
 /** Read-only, fail-closed integration contract. Every production approval requires real evidence. */

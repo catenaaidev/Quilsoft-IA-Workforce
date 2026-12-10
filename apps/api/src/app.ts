@@ -12,6 +12,7 @@ import importarCorreoRoutes from './importar-correo';
 import paridadRoutes from './paridad-routes';
 import ingestaOutlookRoutes from './ingesta-outlook';
 import { parejaConsolidada, PAREJA_FRENADA } from './consolidadas';
+import { guardarFichasConsultadas } from './loyal-catalogo';
 import type { Bindings, AppVariables, Actor } from './types';
 const app=new Hono<{Bindings:Bindings;Variables:AppVariables}>();
 const parseUuid=z.string().uuid();
@@ -167,6 +168,7 @@ app.post('/api/orders/:id/check-loyal',async c=>{try{
  const record=await store.getOrder(id);if(!record)return c.json({error:'NOT_FOUND'},404);
  const results=[];
  for(const l of record.lines){const result=await checkLoyal(c.env,l.sku,false);results.push(result);if(l.id)await store.patch('order_lines',l.id,{technical_status:result.status,technical_checked_at:new Date().toISOString(),loyal_state:result.source==='loyal-api'?(result.stage??(result.status==='missing'?'Sin ficha en Loyal':null)):null});}
+ try{const st=guardarFichasConsultadas(c.env,results);if(st.length)await c.env.DB.batch(st);}catch{/* el nombre es informativo */}
  const pareja=await parejaConsolidada(c.env,id);
  // OC consolidada V + J: si la otra mitad sigue frenada, esta también.
  const target=results.length && results.every(r=>r.status==='approved'&&r.source==='loyal-api') && !(pareja&&PAREJA_FRENADA.includes(pareja.status))?'review':'blocked';

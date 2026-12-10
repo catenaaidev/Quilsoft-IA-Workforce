@@ -27,6 +27,13 @@ export function CsvDraftPreview({ orderId, editable = false }: { orderId: string
     onSuccess: () => { setEditando(null); for (const k of [['csv-preview', orderId], ['vista', orderId], ['pasos', orderId], ['expo-ordenes-datos']]) qc.invalidateQueries({ queryKey: k }); },
   });
   const d = q.data, worknet = d?.format === 'worknet-22';
+  const maestro = useQuery({ queryKey: ['price-lists'], queryFn: () => api<{ client_name: string; primary_list_code: string | null; secondary_list_code: string | null; enabled: number }[]>('/price-lists'), staleTime: 600000, enabled: !!editable });
+  const listas = (() => {
+    const m = new Map<string, Set<string>>();
+    for (const r of maestro.data ?? []) if (r.enabled !== 0) for (const c of [r.primary_list_code, r.secondary_list_code]) if (c?.trim()) m.set(c.trim(), (m.get(c.trim()) ?? new Set()).add(r.client_name));
+    return [...m.entries()].map(([codigo, n]) => ({ codigo, clientes: [...n].slice(0, 3).join(', ') + (n.size > 3 ? ` y ${n.size - 3} más` : '') }))
+      .sort((a, b) => a.codigo.localeCompare(b.codigo, 'es', { numeric: true }));
+  })();
   const puedeEditar = editable && worknet;
   const sinCliente = worknet && !!d?.client && !d.client.code;
   // Lo que no depende del cliente (p. ej. la fecha de carga o un código) se sigue mostrando.
@@ -45,6 +52,8 @@ export function CsvDraftPreview({ orderId, editable = false }: { orderId: string
       const props = { autoFocus: true, className: 'w-full min-w-[90px] rounded border border-teal-500 bg-white px-1.5 py-1 text-sm text-slate-900', disabled: guardar.isPending,
         onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter') confirmar(); if (e.key === 'Escape') setEditando(null); } };
       if (j === 11) return <select {...props} value={editando.valor} onChange={(e) => guardar.mutate({ fila: i, columna: 11, valor: e.target.value || null })}><option value="">(calculado)</option><option value="77">77 · Vista Flores</option><option value="15">15 · Junín</option></select>;
+      // Lista de precios: se elige de las listas cargadas en el maestro (con los clientes que la usan).
+      if (j === 7) return <select {...props} value={editando.valor} onChange={(e) => guardar.mutate({ fila: -1, columna: 7, valor: e.target.value || null })}><option value="">(calculada)</option>{editando.valor && !listas.some((x) => x.codigo === editando.valor) && <option value={editando.valor}>{editando.valor}</option>}{listas.map((x) => <option key={x.codigo} value={x.codigo}>{x.codigo} · {x.clientes}</option>)}</select>;
       if (j === 18) return <select {...props} value={editando.valor} onChange={(e) => guardar.mutate({ fila: -1, columna: 18, valor: e.target.value || null })}><option value="">(calculado)</option>{INCOTERMS.map((x) => <option key={x} value={x}>{x}</option>)}</select>;
       return <><input {...props} value={editando.valor} onChange={(e) => setEditando({ ...editando, valor: e.target.value })} onBlur={confirmar} /></>;
     }

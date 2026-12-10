@@ -24,7 +24,7 @@ export interface Coincidencia {
   codigo: string | null;
   confianza: number; // 0..1
   asignar: boolean; // true solo si es inequívoca
-  candidatos: { codigo: string; producto: string; puntaje: number }[];
+  candidatos: { codigo: string; producto: string; puntaje: number; precio?: number | null }[];
   motivo: string;
 }
 
@@ -78,7 +78,11 @@ const tokens = (s: string) => new Set(normalizar(s).split(' ').filter((x) => x.l
 /** Código Worknet escrito tal cual en la OC (p. ej. "2002-24-637"). */
 export const CODIGO_WORKNET = /\b(\d{2,5}-\d{2}-\d{3})\b/;
 
-export function coincidirProducto(texto: string, candidatos: ProductoHistorial[]): Coincidencia {
+/**
+ * `precioOc`: precio unitario que trae la OC. Desempata productos con el mismo nombre en la OC (p. ej. "ARGENTINA
+ * MALBEC" puede ser Tilia Organic Malbec a 40 o Welcome to Argentina Malbec a 43,50): suma poco, nunca decide solo.
+ */
+export function coincidirProducto(texto: string, candidatos: ProductoHistorial[], precioOc: number | null = null): Coincidencia {
   const directo = CODIGO_WORKNET.exec(texto)?.[1];
   if (directo) {
     const c = candidatos.find((x) => x.codigo === directo);
@@ -97,6 +101,10 @@ export function coincidirProducto(texto: string, candidatos: ProductoHistorial[]
     if (cos) s += cc === cos ? 0.15 : -0.35;
     const cf = formatoDe(c.producto);
     if (fmt && cf) s += cf === fmt ? 0.05 : -0.2;
+    if (precioOc && precioOc > 0 && c.ultimo_precio && c.ultimo_precio > 0) {
+      const dif = Math.abs(precioOc - c.ultimo_precio) / c.ultimo_precio;
+      s += dif <= 0.03 ? 0.1 : dif > 0.15 ? -0.1 : 0;
+    }
     return { c, s: Math.max(0, Math.min(1, s)) };
   }).sort((a, b) => b.s - a.s || String(b.c.cosecha ?? '').localeCompare(String(a.c.cosecha ?? '')) || String(b.c.ultima_fecha).localeCompare(String(a.c.ultima_fecha)) || b.c.veces - a.c.veces);
   const [a, b] = puntuados;
@@ -105,7 +113,7 @@ export function coincidirProducto(texto: string, candidatos: ProductoHistorial[]
   const asignar = confianza >= UMBRAL_ASIGNACION && margen >= 0.1;
   return {
     codigo: a.s > 0.3 ? a.c.codigo : null, confianza, asignar,
-    candidatos: puntuados.slice(0, 4).filter((x) => x.s > 0.2).map((x) => ({ codigo: x.c.codigo, producto: x.c.producto, puntaje: Math.round(x.s * 100) / 100 })),
+    candidatos: puntuados.slice(0, 4).filter((x) => x.s > 0.2).map((x) => ({ codigo: x.c.codigo, producto: x.c.producto, puntaje: Math.round(x.s * 100) / 100, precio: x.c.ultimo_precio ?? null })),
     motivo: asignar ? 'Coincidencia clara con el histórico del cliente' : a.s <= 0.3 ? 'Ningún producto del cliente se parece lo suficiente' : 'Hay más de un producto parecido: requiere elección humana',
   };
 }

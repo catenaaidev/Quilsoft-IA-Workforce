@@ -5,6 +5,7 @@ import { Store } from './store';
 import { borradorWorknet, cargarHistorial } from './worknet-draft';
 import { aplicarCoincidencias, claveProducto } from './coincidencias';
 import { clienteAprendido, guardarClienteAprendido } from './cliente-aprendido';
+import { parejaConsolidada } from './consolidadas';
 import { CODIGO_WORKNET as CODIGO_WORKNET_ESTRICTO, explorarCatalogoQms } from './loyal-qms';
 import { fuenteCorreo } from './expo-routes';
 import type { Bindings, AppVariables } from './types';
@@ -208,7 +209,7 @@ const textoAccion: Record<string, string> = {
   'email.archive_pending': 'Correo original sin archivar', 'order.created': 'OC registrada', 'order.corrected': 'OC corregida', 'order.price_list_selected': 'Lista de precios confirmada',
   'erp.masters_imported': 'Maestros del ERP importados', 'agent.created': 'Agente creado', 'agent.updated': 'Agente modificado', 'agent.instructions_versioned': 'Instrucciones del agente actualizadas',
   'agent.smoke_test': 'Prueba de IA', 'catalog.created': 'Producto agregado al maestro', 'catalog.updated': 'Producto del maestro modificado', 'price_list.created': 'Lista de precios creada',
-  'price_list.updated': 'Lista de precios modificada', 'order.client_chosen': 'Cliente de la OC elegido por una persona', 'csv.worknet_format_validated': 'Formato Worknet validado', 'graph.manual_poll': 'Consulta manual del buzón', 'csv.draft_edited': 'Borrador CSV corregido', 'user.clients_updated': 'Clientes asignados actualizados', 'allocations.imported': 'Histórico de allocations actualizado', 'order.products_matched': 'Productos traducidos a códigos Worknet', 'order.products_rematched': 'Códigos recalculados con el histórico', 'order.products_match_failed': 'No se pudieron traducir los productos',
+  'price_list.updated': 'Lista de precios modificada', 'order.client_chosen': 'Cliente de la OC elegido por una persona', 'csv.daily_downloaded': 'CSV del día del cliente descargado', 'csv.worknet_format_validated': 'Formato Worknet validado', 'graph.manual_poll': 'Consulta manual del buzón', 'csv.draft_edited': 'Borrador CSV corregido', 'user.clients_updated': 'Clientes asignados actualizados', 'allocations.imported': 'Histórico de allocations actualizado', 'order.products_matched': 'Productos traducidos a códigos Worknet', 'order.products_rematched': 'Códigos recalculados con el histórico', 'order.products_match_failed': 'No se pudieron traducir los productos',
 };
 const esDolar = (m?: string | null) => !m || /^(USD|US\$|U\$S|DOLAR(ES)?)$/i.test(m.trim());
 routes.get('/expo/resumen', async (c) => {
@@ -280,6 +281,7 @@ routes.get('/expo/ordenes/:id/vista', async (c) => {
       orden: { ...o, mercado: datos?.mercado ?? 'Sin identificar', formato: datos?.formato ?? '—', valor: datos?.valor ?? null, moneda: datos?.moneda ?? null },
       correo, documentos: docs, total: Math.round(total * 100) / 100,
       clienteElegido: await clienteAprendido(env, id),
+      consolidadaCon: await parejaConsolidada(env, id),
       lineas: lineas.map((l: any) => {
         let cand: any = null; try { cand = l.match_candidates ? JSON.parse(l.match_candidates) : null; } catch { cand = null; }
         const estado = l.technical_status === 'approved' ? 'lista' : l.technical_status === 'rejected' ? 'ficha_rechazada' : l.technical_status === 'missing' ? 'falta_ficha'

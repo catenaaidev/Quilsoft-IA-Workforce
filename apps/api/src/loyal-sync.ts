@@ -1,6 +1,7 @@
 import type { Bindings } from './types';
 import { checkLoyal, loyalConfigurado, type LoyalResult } from './loyal';
 import { Store } from './store';
+import { baseConsolidada } from './consolidadas';
 
 /**
  * Cuándo se revalida Loyal sola: cada 30 min en horario laboral de Argentina (lun–vie, 8 a 19 h = 11 a 22 UTC)
@@ -45,12 +46,13 @@ export async function synchronizeLoyal(env: Bindings, actor = 'system', origen: 
   for (let i = 0; i < pendientes.length; i += 10) await Promise.all(pendientes.slice(i, i + 10).map((s) => consultar(s)));
 
   // Todas las líneas de las OC abiertas en una sola lectura; las actualizaciones van en tandas (no una por una).
-  const orders = (await env.DB.prepare("SELECT id, status FROM orders WHERE status IN ('review','blocked') ORDER BY updated_at ASC LIMIT 100").all<{ id: string; status: string }>()).results ?? [];
+  const orders = (await env.DB.prepare("SELECT id, status, order_number FROM orders WHERE status IN ('review','blocked') ORDER BY updated_at ASC LIMIT 100").all<{ id: string; status: string; order_number: string | null }>()).results ?? [];
   const lineasPorOrden = new Map<string, { id: string; sku: string }[]>();
   if (orders.length) for (const l of (await env.DB.prepare(`SELECT id, order_id, sku FROM order_lines WHERE order_id IN (${orders.map(() => '?').join(',')})`).bind(...orders.map((o) => o.id)).all<{ id: string; order_id: string; sku: string }>()).results ?? [])
     lineasPorOrden.set(l.order_id, [...(lineasPorOrden.get(l.order_id) ?? []), l]);
   const updates: D1PreparedStatement[] = [];
   const cambios: { id: string; aprobada: boolean }[] = [];
+  const aprobadas = new Map<string, boolean>();
   for (const row of orders) {
     const lineas = lineasPorOrden.get(row.id) ?? [];
     if (!lineas.length) continue;
@@ -60,8 +62,17 @@ export async function synchronizeLoyal(env: Bindings, actor = 'system', origen: 
       if (result.status !== 'approved') approved = false;
       updates.push(env.DB.prepare('UPDATE order_lines SET technical_status = ?, technical_checked_at = ?, loyal_state = ? WHERE id = ?').bind(result.status, ahora(), etapaLoyal(result), line.id));
     }
-    if (row.status !== (approved ? 'review' : 'blocked')) cambios.push({ id: row.id, aprobada: approved });
+    aprobadas.set(row.id, approved);
     res.checked++;
+  }
+  // OC consolidadas V + J: se cargan juntas; si una mitad está frenada, la otra también.
+  const frenadaPorBase = new Map<string, boolean>();
+  for (const row of orders) { const b = baseConsolidada(row.order_number); if (b && aprobadas.get(row.id) === false) frenadaPorBase.set(b.base, true); }
+  for (const row of orders) {
+    if (!aprobadas.has(row.id)) continue;
+    const b = baseConsolidada(row.order_number);
+    const approved = aprobadas.get(row.id)! && !(b && frenadaPorBase.get(b.base));
+    if (row.status !== (approved ? 'review' : 'blocked')) cambios.push({ id: row.id, aprobada: approved });
   }
   for (let i = 0; i < updates.length; i += 100) await env.DB.batch(updates.slice(i, i + 100));
   for (const { id, aprobada } of cambios) {

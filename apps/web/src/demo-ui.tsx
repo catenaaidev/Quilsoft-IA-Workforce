@@ -139,6 +139,7 @@ export function ResumenPage() {
   return <>
     <Titulo titulo="Resumen" sub={`Operación de comercio exterior · ${hoyTexto()}`} accion={<button className={accentBtn} onClick={() => setImportar(!importar)}><Inbox size={16} />Importar correo</button>} />
     {importar && <ImportarCorreo />}
+    <CsvDelDiaPanel />
     <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {kpi('Órdenes recibidas hoy', k.hoy, <><span>{k.procesadas} procesadas</span> · <span className="text-amber-500">{k.bloqueadas} bloqueadas</span></>)}
       {kpi('Horas liberadas', k.horasLiberadas === null ? '—' : <>{k.horasLiberadas}<span className="text-base"> h</span></>, k.ahorroConfigurado ? 'según supuestos cargados' : <Link className="text-teal-600 dark:text-teal-300" to="/ahorro">Cargar supuestos</Link>)}
@@ -285,6 +286,7 @@ type Vista = {
   correo: { de: string | null; asunto: string | null; fecha: string | null; adjuntos: string[]; texto: string } | null;
   documentos?: { id: string; mime_type: string; original_filename: string }[];
   clienteElegido?: { sufijo: string; cliente: string } | null;
+  consolidadaCon?: { id: string; order_number: string; status: string } | null;
   total: number;
   lineas: { id: string; productoOc: string; codigoOc: string | null; codigo: string; sugerido: string | null; confianza: number | null; motivo: string | null; candidatos: { codigo: string; producto: string }[]; productoWorknet: string | null; cosecha: string | null; cajas: number; precio: number | null; moneda: string | null; origenPrecio: string | null; estado: string; estadoLoyal?: string | null }[];
 };
@@ -397,11 +399,27 @@ function ElegirCliente({ id, onListo }: { id: string; onListo: () => void }) {
   </div>;
 }
 
+/** CSV del día para Worknet: uno por cliente, con todas sus OC de hoy. Solo aparece si hay alguno por cargar. */
+function CsvDelDiaPanel() {
+  const dia = useQuery({ queryKey: ['csv-del-dia'], queryFn: () => api<CsvDelDia>('/expo/csv-del-dia'), retry: false, refetchInterval: 60000 });
+  const pendientes = (dia.data?.grupos ?? []).filter((g) => g.pendientes > 0);
+  if (!pendientes.length) return null;
+  return <div className="mb-4 rounded-xl border border-teal-500/40 bg-teal-500/10 px-4 py-3 text-sm">
+    <p className={`font-semibold ${strong}`}>CSV de hoy para cargar en Worknet (uno por cliente)</p>
+    <ul className="mt-2 space-y-1">{pendientes.map((g) => <li key={g.codCliente} className="flex flex-wrap items-center gap-2">
+      <a className={ghostBtn} href={`/api/expo/csv-del-dia/descargar?fecha=${dia.data!.fecha}&cliente=${encodeURIComponent(g.codCliente)}`}><Download size={15} />{g.archivo}</a>
+      <span className={muted}>{g.cliente} · {g.ordenes.map((o) => o.oc ?? 's/n').join(', ')} · {g.lineas} líneas</span></li>)}</ul>
+    <p className={`mt-2 text-xs ${muted}`}>Después de cargarlo, abrí cualquiera de sus OC y avisá con el número de pedido de Worknet: se marcan todas juntas.</p>
+  </div>;
+}
+
+type CsvDelDia = { fecha: string; grupos: { codCliente: string; cliente: string; archivo: string; lineas: number; pendientes: number; ordenes: { id: string; oc: string | null; status: string }[] }[] };
+
 function ProximoPaso({ id, d }: { id: string; d: Vista }) {
   const qc = useQueryClient();
   const csv = useQuery({ queryKey: ['csv-preview', id], queryFn: () => api<{ missing: string[]; origins?: string[][] }>(`/orders/${id}/csv-draft?preview=1`), retry: false, refetchInterval: 15000, enabled: d.lineas.length > 0 });
   const [referencia, setReferencia] = useState('');
-  const refrescar = () => { for (const k of [['vista', id], ['pasos', id], ['csv-preview', id], ['orders'], ['expo-ordenes-datos']]) qc.invalidateQueries({ queryKey: k }); };
+  const refrescar = () => { for (const k of [['vista', id], ['pasos', id], ['csv-preview', id], ['orders'], ['expo-ordenes-datos'], ['csv-del-dia']]) qc.invalidateQueries({ queryKey: k }); };
   const accion = useMutation({ mutationFn: (x: { path: string; body?: unknown }) => api(x.path, { method: 'POST', body: x.body ? JSON.stringify(x.body) : undefined }), onSettled: refrescar });
   const s = d.orden.status;
   const ir = (ancla: string) => document.getElementById(ancla)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -413,6 +431,10 @@ function ProximoPaso({ id, d }: { id: string; d: Vista }) {
   const plural = (n: number, a: string, b: string) => `${n} ${n === 1 ? a : b}`;
 
   type Item = { t: string; hecho: boolean; detalle?: string; boton?: React.ReactNode };
+  const parejaFrenada = !!d.consolidadaCon && ['received', 'processing', 'blocked', 'error'].includes(d.consolidadaCon.status);
+  // Un CSV por cliente y por día: si hoy se generaron otras OC del mismo cliente, se cargan en un solo archivo.
+  const dia = useQuery({ queryKey: ['csv-del-dia'], queryFn: () => api<CsvDelDia>('/expo/csv-del-dia'), enabled: s === 'csv_generated', retry: false });
+  const grupo = dia.data?.grupos.find((g) => g.ordenes.some((o) => o.id === id));
   const btn = (texto: string, onClick: () => void, primario = true) => <button type="button" disabled={accion.isPending} onClick={onClick} className={primario ? accentBtn : ghostBtn}>{accion.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}{texto}</button>;
   // Solo aparece cuando la app no reconoció al cliente (o ya se eligió a mano).
   // También cuando hay códigos dudosos: elegir el cliente acota la búsqueda a sus productos.
@@ -426,14 +448,14 @@ function ProximoPaso({ id, d }: { id: string; d: Vista }) {
     { t: 'Fichas técnicas en Loyal', hecho: cerrada || fichas.length === 0,
       detalle: fichas.length ? `Esperando que ${fichas.length === 1 ? 'esté "Cumplida" la ficha de' : 'estén "Cumplida" las fichas de'} ${fichas.map((l) => l.codigo).join(', ')}. Se revisa sola cada 30 min en horario laboral.` : undefined,
       boton: btn('Consultar Loyal ahora', () => accion.mutate({ path: `/orders/${id}/check-loyal` }), false) },
-    { t: 'Aprobación', hecho: cerrada, detalle: sugeridos ? `Revisá los ${sugeridos} datos en naranja del CSV (son sugerencias) y aprobá.` : 'Todo listo: revisá el CSV y aprobá.',
+    { t: 'Aprobación', hecho: cerrada, detalle: parejaFrenada ? `OC consolidada con ${d.consolidadaCon!.order_number}: se frenan y se cargan juntas. Falta que esa parte tenga sus fichas "Cumplida".` : sugeridos ? `Revisá los ${sugeridos} datos en naranja del CSV (son sugerencias) y aprobá.` : 'Todo listo: revisá el CSV y aprobá.',
       // Si quedó "bloqueada" aunque las fichas ya estén, primero se vuelve a consultar Loyal (eso la desbloquea).
       boton: s === 'blocked' ? btn('Consultar Loyal y desbloquear', () => accion.mutate({ path: `/orders/${id}/check-loyal` })) : btn('Aprobar OC', () => accion.mutate({ path: `/orders/${id}/approve` })) },
     { t: 'CSV para Worknet', hecho: ['csv_generated', 'completed'].includes(s), detalle: 'Generá el CSV final.', boton: btn('Generar CSV', () => accion.mutate({ path: `/orders/${id}/csv` })) },
-    { t: 'Cargado en Worknet', hecho: s === 'completed', detalle: 'Descargá el CSV, cargalo en Worknet y avisá acá con el número de pedido de Worknet.',
-      boton: <div className="flex flex-wrap items-center gap-2"><a href={`/api/orders/${id}/csv`} className={ghostBtn}><Download size={15} />Descargar CSV</a>
+    { t: 'Cargado en Worknet', hecho: s === 'completed', detalle: grupo ? `Descargá ${grupo.archivo} (${grupo.ordenes.length === 1 ? 'la OC' : `las ${grupo.ordenes.length} OC`} de ${grupo.cliente} de hoy), cargalo en Worknet y avisá acá con el número de pedido de Worknet.` : 'Descargá el CSV, cargalo en Worknet y avisá acá con el número de pedido de Worknet.',
+      boton: <div className="flex flex-wrap items-center gap-2"><a href={grupo ? `/api/expo/csv-del-dia/descargar?fecha=${dia.data!.fecha}&cliente=${encodeURIComponent(grupo.codCliente)}` : `/api/orders/${id}/csv`} className={ghostBtn}><Download size={15} />{grupo ? grupo.archivo : 'Descargar CSV'}</a>
         <input value={referencia} onChange={(e) => setReferencia(e.target.value)} placeholder="Nº de pedido en Worknet" aria-label="Número de pedido en Worknet" className="w-44 rounded-lg border border-slate-300 bg-transparent px-2 py-2 text-sm dark:border-[#2a3b47]" />
-        <button type="button" disabled={accion.isPending || referencia.trim().length < 3} className={accentBtn} onClick={() => accion.mutate({ path: `/orders/${id}/complete`, body: { confirmedManualUpload: true, reference: referencia.trim() } })}>Ya lo cargué</button></div> },
+        <button type="button" disabled={accion.isPending || referencia.trim().length < 3} className={accentBtn} onClick={() => accion.mutate(grupo ? { path: '/expo/csv-del-dia/cargado', body: { fecha: dia.data!.fecha, cliente: grupo.codCliente, confirmedManualUpload: true, reference: referencia.trim() } } : { path: `/orders/${id}/complete`, body: { confirmedManualUpload: true, reference: referencia.trim() } })}>Ya lo cargué</button></div> },
   ];
   // El paso que toca: el primero sin hacer. Mientras se lee el documento no hay nada que hacer.
   // Mientras se calcula el CSV no se marca ningún paso (evita mostrar uno equivocado unos segundos).

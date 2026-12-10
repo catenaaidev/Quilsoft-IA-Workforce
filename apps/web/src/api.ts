@@ -18,6 +18,7 @@ const MENSAJES:Record<string,string>={
  VERSION_CONFLICT:'Alguien cambió esta OC al mismo tiempo. Recargá la página y volvé a intentar.',
  INVALID_STATE:'La OC cambió de estado. Recargá la página.',
  WORKNET_DRAFT_INCOMPLETE:'Al CSV todavía le faltan datos: completá las celdas en amarillo.',
+ CONSOLIDADA_BLOQUEADA:'Es una OC consolidada (V + J): la otra parte todavía está frenada. Se aprueban y se cargan juntas.',
  LOYAL_NOT_VERIFIED:'Todavía hay fichas técnicas que no están "Cumplida" en Loyal.',
  VALIDATION_BLOCK:'Hay líneas con datos incompletos (código, cajas o precio).',
  ORDER_NOT_APPROVED:'Primero hay que aprobar la OC.',

@@ -11,6 +11,7 @@ import expoRoutes, { fuenteCorreo } from './expo-routes';
 import importarCorreoRoutes from './importar-correo';
 import paridadRoutes from './paridad-routes';
 import ingestaOutlookRoutes from './ingesta-outlook';
+import { parejaConsolidada, PAREJA_FRENADA } from './consolidadas';
 import type { Bindings, AppVariables, Actor } from './types';
 const app=new Hono<{Bindings:Bindings;Variables:AppVariables}>();
 const parseUuid=z.string().uuid();
@@ -166,7 +167,9 @@ app.post('/api/orders/:id/check-loyal',async c=>{try{
  const record=await store.getOrder(id);if(!record)return c.json({error:'NOT_FOUND'},404);
  const results=[];
  for(const l of record.lines){const result=await checkLoyal(c.env,l.sku,false);results.push(result);if(l.id)await store.patch('order_lines',l.id,{technical_status:result.status,technical_checked_at:new Date().toISOString(),loyal_state:result.source==='loyal-api'?(result.stage??(result.status==='missing'?'Sin ficha en Loyal':null)):null});}
- const target=results.length && results.every(r=>r.status==='approved'&&r.source==='loyal-api')?'review':'blocked';
+ const pareja=await parejaConsolidada(c.env,id);
+ // OC consolidada V + J: si la otra mitad sigue frenada, esta también.
+ const target=results.length && results.every(r=>r.status==='approved'&&r.source==='loyal-api') && !(pareja&&PAREJA_FRENADA.includes(pareja.status))?'review':'blocked';
  if(canTransition(record.order.status,target))await store.transition(record.order,target);
  await store.audit(c.get('actor').subject,'loyal.checked','order',id,{statuses:results.map(r=>({sku:r.sku,status:r.status}))});
  return c.json({results,canApprove:results.length>0&&results.every(r=>r.status==='approved'&&r.source==='loyal-api')});
@@ -175,6 +178,7 @@ app.post('/api/orders/:id/approve',async c=>{try{
  can(c.get('actor'),'orders.approve');const id=parseUuid.parse(c.req.param('id'));const store=new Store(c.env),record=await store.getOrder(id);
  if(!record)return c.json({error:'NOT_FOUND'},404);
  if(record.order.status!=='review')return c.json({error:'INVALID_STATE'},409);
+ {const p=await parejaConsolidada(c.env,id);if(p&&PAREJA_FRENADA.includes(p.status))return c.json({error:'CONSOLIDADA_BLOQUEADA',pareja:p.order_number},409);}
  const validation=validateOrder(record.order,record.lines);
  if(!validation.ok)return c.json({error:'VALIDATION_BLOCK',validation},409);
  if(!(await store.mapping())){const b=await borradorWorknet(c.env,id);if(b&&(b.draft.missing.length||b.errores.length))return c.json({error:'WORKNET_DRAFT_INCOMPLETE',missing:b.draft.missing,errors:b.errores,client:b.cliente.motivo},409);}
@@ -363,4 +367,6 @@ app.route('/api',priceListRoutes);
 app.route('/api',expoRoutes);
 app.route('/api',importarCorreoRoutes);
 app.route('/api',paridadRoutes);
+import csvDelDiaRoutes from './csv-del-dia';
+app.route('/api',csvDelDiaRoutes);
 export default app;

@@ -212,15 +212,11 @@ describe('Borrador y CSV oficial Worknet', () => {
     expect((await ap.json() as any).error).toBe('WORKNET_DRAFT_INCOMPLETE');
   });
 
-  it('el CSV oficial exige el formato validado en Worknet; validado, se genera y descarga con hash', async () => {
+  it('el CSV se genera con la OC aprobada aunque no se haya registrado la prueba de Worknet, y se descarga con hash', async () => {
     const id = await ordenProcesada();
     env.DB.raw.prepare("UPDATE orders SET status='approved' WHERE id=?").run(id);
     env.DB.raw.prepare("INSERT INTO order_price_list_assignments(order_id,list_code,confirmed_by) VALUES (?, '43', 'u')").run(id);
     const h = { ...COOKIE, origin: 'http://localhost', 'content-type': 'application/json' };
-    const bloqueado = await app.request(`/api/orders/${id}/csv`, { method: 'POST', headers: h }, env);
-    expect((await bloqueado.json() as any).error).toBe('WORKNET_FORMAT_NOT_VALIDATED');
-    const val = await app.request('/api/expo/formato-worknet/validar', { method: 'POST', headers: h, body: JSON.stringify({ evidencia: 'Importación de prueba aprobada por Sebastián el 24/11' }) }, env);
-    expect(val.status).toBe(200);
     const gen = await app.request(`/api/orders/${id}/csv`, { method: 'POST', headers: h }, env);
     const g = await gen.json() as any;
     expect(g).toMatchObject({ status: 'pending_manual_erp_upload', format: 'worknet-22' });

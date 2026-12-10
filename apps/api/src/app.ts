@@ -220,9 +220,8 @@ app.post('/api/orders/:id/csv',async c=>{try{
  if(record.order.status!=='approved')return c.json({error:'ORDER_NOT_APPROVED'},409);
  const mapping=await store.mapping();
  if(!mapping){
-  // CSV oficial Worknet: exige formato validado con una importación real, OC aprobada (Loyal real + persona) y borrador completo.
-  const fmt=await c.env.DB.prepare('SELECT validated FROM erp_csv_mappings WHERE id=?').bind(WORKNET_MAPPING_ID).first<{validated:number}>();
-  if(!fmt?.validated)return c.json({error:'WORKNET_FORMAT_NOT_VALIDATED',detail:'Falta registrar una prueba de importación autorizada en Worknet.'},409);
+  // CSV para Worknet: OC aprobada por una persona (con fichas Cumplida en Loyal) y borrador completo. La app solo arma
+  // el archivo; lo carga una persona donde corresponda. La prueba de importación en Worknet es recomendada, no obligatoria.
   const b=await borradorWorknet(c.env,id);
   if(!b||b.draft.missing.length||b.errores.length)return c.json({error:'WORKNET_DRAFT_INCOMPLETE',missing:b?.draft.missing??[],errors:b?.errores??[]},409);
   const texto=textoCsvWorknet(b.draft.rows),bytes=new TextEncoder().encode(texto),key=`csv/${id}/${crypto.randomUUID()}.csv`;

@@ -91,17 +91,20 @@ const haceCuanto = (s: string | null | undefined) => {
 };
 
 /** Botón "Actualizar estados desde Loyal" + cuándo fue la última consulta y cuándo es la próxima. Solo lee Loyal. */
-function ActualizarLoyal({ info }: { info?: { configurado: boolean; ultimaRevision: string | null; proximaRevision: string } }) {
+/** Consulta Loyal (sin IA: solo búsquedas de lectura) y actualiza el estado de todas las OC abiertas y fichas. */
+export function ActualizarLoyal({ info: infoProp }: { info?: { configurado: boolean; ultimaRevision: string | null; proximaRevision: string } }) {
   const qc = useQueryClient();
+  const propia = useQuery({ queryKey: ['fichas-loyal-estado'], queryFn: () => api<{ loyal?: { configurado: boolean; ultimaRevision: string | null; proximaRevision: string } }>('/expo/fichas'), enabled: !infoProp });
+  const info = infoProp ?? propia.data?.loyal;
   const m = useMutation({
     mutationFn: () => api<{ checked: number; desbloqueadas: string[]; bloqueadas: string[]; fichasCumplidas: string[]; consultadas: number; configured: boolean }>('/expo/loyal/actualizar', { method: 'POST' }),
-    onSettled: () => { for (const k of ['fichas', 'orders', 'expo-ordenes-datos', 'expo-resumen']) qc.invalidateQueries({ queryKey: [k] }); },
+    onSettled: () => { for (const k of ['fichas', 'fichas-loyal-estado', 'orders', 'expo-ordenes-datos', 'expo-resumen', 'vista', 'csv-del-dia']) qc.invalidateQueries({ queryKey: [k] }); },
   });
   if (info && !info.configurado) return <span className="text-sm text-slate-500">Loyal no está conectado</span>;
   const r = m.data;
   return <div className="flex flex-col items-end gap-1 text-right">
     <button type="button" className="btn-primary inline-flex items-center gap-2" disabled={m.isPending} onClick={() => m.mutate()}>
-      {m.isPending ? <><LoaderCircle size={16} className="animate-spin" />Consultando Loyal…</> : 'Actualizar estados desde Loyal'}</button>
+      {m.isPending ? <><LoaderCircle size={16} className="animate-spin" />Consultando Loyal…</> : 'Actualizar estados'}</button>
     <span className="text-xs text-slate-500">Última consulta: {haceCuanto(info?.ultimaRevision)} · se revisa sola cada 30 min (lun a vie, 8 a 19 h)</span>
     {m.isError && <span className="text-sm text-red-700">{(m.error as Error).message}</span>}
     {r && <span className="max-w-md text-sm text-emerald-700">
